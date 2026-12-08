@@ -50,9 +50,11 @@
 #include "pxr/base/tf/smallVector.h"
 #include "pxr/base/tf/stringUtils.h"
 #include "pxr/base/trace/trace.h"
+#include "pxr/base/vt/array.h"
 
 #include "pxr/pxr.h"
 
+#include <prmanapi.h>
 #include <Riley.h>
 #include <RileyIds.h>
 #include <RiTypesHelper.h>
@@ -99,6 +101,9 @@ HdPrmanLight::Finalize(HdRenderParam *renderParam)
         }
         _lightFilterLinks.clear();
     }
+    // Coordinate system IDs owned by HdPrmanLightFilter sprims. Clear the
+    // cached vector here; do not delete the riley coordinate systems.
+    _lightFilterCoordSysIds.clear();
 #if HD_API_VERSION >= 49
     // delete instances owned by the instancer.
     if (HdPrmanInstancer* instancer = param->GetInstancer(
@@ -239,7 +244,7 @@ static void
 _PopulateLightFilterNodes(
         const SdfPath &lightId,
         const RtUString &lightShaderType,
-        const SdfPathVector &lightFilterPaths,
+        const VtArray<SdfPath> &lightFilterPaths,
         HdSceneDelegate *sceneDelegate,
         HdRenderParam *renderParam,
         riley::Riley *riley,
@@ -360,27 +365,6 @@ _PopulateLightFilterNodes(
     }
 }
 
-static riley::Transform
-_GetTransform(
-    HdSceneDelegate *sceneDelegate,
-    const SdfPath &id,
-    HdPrman_RenderParam *param)
-{
-    HdTimeSampleArray<GfMatrix4d, HDPRMAN_MAX_TIME_SAMPLES> xf;
-    sceneDelegate->SampleTransform(id,
-#if HD_API_VERSION >= 68
-                                   param->GetShutterInterval()[0],
-                                   param->GetShutterInterval()[1],
-#endif
-                                   &xf);
-    TfSmallVector<RtMatrix4x4, HDPRMAN_MAX_TIME_SAMPLES> xf_rt_values(xf.count);
-    for (size_t i = 0; i < xf.count; ++i) {
-        xf_rt_values[i] = HdPrman_Utils::GfMatrixToRtMatrix(xf.values[i]);
-    }
-    return riley::Transform{
-        unsigned(xf.count), xf_rt_values.data(), xf.times.data()};
-}
-
 /* virtual */
 void
 HdPrmanLight::Sync(HdSceneDelegate *sceneDelegate,
@@ -411,8 +395,6 @@ HdPrmanLight::Sync(HdSceneDelegate *sceneDelegate,
     // Light shader nodes will go here, whether we calculate them early during
     // change tracking or later during shader update.
     std::vector<riley::ShadingNode> lightNodes;
-    // Any coordinate system ID's used will go here.
-    std::vector<riley::CoordinateSystemId> coordSysIds;
 
     // XXX: HdLight::GetInstancerId() and _UpdateInstancer entered hd between
     // HD_API_VERSION 48 and 49
@@ -645,8 +627,8 @@ HdPrmanLight::Sync(HdSceneDelegate *sceneDelegate,
         // affect both the shader and the instance, the latter due to potential
         // changes in the relevant coordinate systems.
         val = sceneDelegate->GetLightParamValue(id, HdTokens->filters);
-        if (val.IsHolding<SdfPathVector>()) {
-            const auto& lightFilterPaths = val.UncheckedGet<SdfPathVector>();
+        if (val.IsHolding<VtArray<SdfPath>>()) {
+            const auto& lightFilterPaths = val.UncheckedGet<VtArray<SdfPath>>();
             if (lightFilterPaths != _lightFilterPaths) {
                 // light filter paths have changed
                 dirtyLightShader = true;
@@ -709,6 +691,20 @@ HdPrmanLight::Sync(HdSceneDelegate *sceneDelegate,
 
         _lightShaderType = lightNodes.back().name;
 
+#if HD_API_VERSION < 46
+        if (_hdLightType == HdPrmanTokens->meshLight) {
+#else
+        if (_hdLightType == HdPrimTypeTokens->meshLight) {
+#endif
+            if(_lightShaderType != us_PxrMeshLight) {
+                // Prman can crash if a mesh light
+                // is given a light shader type other than PxrMeshLight,
+                // so enforce that here.
+                lightNodes.back().name = us_PxrMeshLight;
+                _lightShaderType = lightNodes.back().name;
+            }
+        }
+
         TF_DEBUG(HDPRMAN_LIGHT_LIST).Msg("HdPrman: Light <%s> lightType '%s', "
             "shader '%s'\n",
             id.GetText(), _hdLightType.GetText(), _lightShaderType.CStr());
@@ -758,6 +754,47 @@ HdPrmanLight::Sync(HdSceneDelegate *sceneDelegate,
             }
         }
 
+#if _PRMANAPI_VERSION_MAJOR_ >= 28
+        if (_hdLightType == HdPrimTypeTokens->distantLight) {
+            // We need to use different normalization math by default for the UsdLux Schema
+            // (if the user doesn't explicitly author sphericalAreaNormalization).
+            static const RtUString k_sphericalAreaNormalization("sphericalAreaNormalization");
+            int sphericalAreaNormalization = -1;
+            if (!lightNode.params.GetInteger(k_sphericalAreaNormalization, sphericalAreaNormalization)) {
+                lightNode.params.SetInteger(k_sphericalAreaNormalization, 1);
+            }
+            // If angle is 0 set area normalization on to mimic a "perfectly parallel light source"
+            // as described by the UsdLux Schema
+            static const RtUString k_angleExtent("angleExtent");
+            float angleExtent = 0.53f;
+            if (lightNode.params.GetFloat(k_angleExtent, angleExtent) && angleExtent <= 0.f) {
+                static const RtUString k_areaNormalize("areaNormalize");
+                lightNode.params.SetInteger(k_areaNormalize, 1);
+            }
+        }
+
+        if (_hdLightType == HdPrimTypeTokens->diskLight
+        || _hdLightType == HdPrimTypeTokens->rectLight
+        || _hdLightType == HdPrimTypeTokens->sphereLight
+        || _hdLightType == HdPrimTypeTokens->cylinderLight) {
+            // If cone angle is not present make sure we set 180 degrees for double sided
+            // lights (sphere and cylinder) which will produce a cone with the default 90 degrees
+            static const RtUString k_coneAngle("coneAngle");
+            float coneAngle = 90.f;
+            if (!lightNode.params.GetFloat(k_coneAngle, coneAngle)) {
+                lightNode.params.SetFloat(k_coneAngle, 180.f);
+            }
+
+            // We need to use different cone attenuation math by default for the UsdLux Schema
+            // (if the user doesn't explicitly author directionalConeAttenuation).
+            static const RtUString k_directionalConeAttenuation("directionalConeAttenuation");
+            int directionalConeAttenuation = -1;
+            if (!lightNode.params.GetInteger(k_directionalConeAttenuation, directionalConeAttenuation)) {
+                lightNode.params.SetInteger(k_directionalConeAttenuation, 1);
+            }
+        }
+#endif
+
         // Shadow linking
         VtValue shadowLinkVal =
             sceneDelegate->GetLightParamValue(id, HdTokens->shadowLink);
@@ -773,11 +810,11 @@ HdPrmanLight::Sync(HdSceneDelegate *sceneDelegate,
         }
 
         // Light Filters
-        SdfPathVector filters;
+        VtArray<SdfPath> filters;
         VtValue filtersVal = sceneDelegate->GetLightParamValue(
             id, HdTokens->filters);
-        if (filtersVal.IsHolding<SdfPathVector>()) {
-            filters = filtersVal.UncheckedGet<SdfPathVector>();
+        if (filtersVal.IsHolding<VtArray<SdfPath>>()) {
+            filters = filtersVal.UncheckedGet<VtArray<SdfPath>>();
         }
         if (filters != _lightFilterPaths) {
             // clear and recreate dependencies
@@ -817,21 +854,36 @@ HdPrmanLight::Sync(HdSceneDelegate *sceneDelegate,
             RtParamList attrs;
             attrs.SetString(RixStr.k_name, RtUString(coordSysName));
 
+            // Evaluate time-sampled transform.
+            HdTimeSampleArray<GfMatrix4d, HDPRMAN_MAX_TIME_SAMPLES> xf;
+            sceneDelegate->SampleTransform(id,
+#if HD_API_VERSION >= 68
+                                           param->GetShutterInterval()[0],
+                                           param->GetShutterInterval()[1],
+#endif
+                                           &xf);
+            TfSmallVector<RtMatrix4x4, HDPRMAN_MAX_TIME_SAMPLES>
+                xf_rt_values(xf.count);
+            for (size_t i = 0; i < xf.count; ++i) {
+                xf_rt_values[i] =
+                    HdPrman_Utils::GfMatrixToRtMatrix(xf.values[i]);
+            }
+            riley::Transform rileyXf{
+                unsigned(xf.count), xf_rt_values.data(), xf.times.data()};
+
             _lightFilterParentCoordSysId =
                 riley->CreateCoordinateSystem(
                     riley::UserId(stats::AddDataLocation(coordSysName).GetValue()),
-                    _GetTransform(sceneDelegate, id, param),
-                    attrs);
+                    rileyXf, attrs);
         }
 
-        // _PopulateLightFilterNodes also gives us the coordinate systems.
-        // We store them so we can have them on later calls where only the
-        // light instance is dirty. Note above that dirty light filters mean
-        // dirty shader *and* dirty instance; the coordinate systems are why,
-        // and are the only piece of derived state that needs to be shared by
-        // both the shader and instance update branches.
-        _PopulateLightFilterNodes(id, _lightShaderType, filters, sceneDelegate, renderParam,
-            riley, &filterNodes, &coordSysIds, &_lightFilterLinks);
+        // Cache per-filter coordinate system IDs for instance-only syncs
+        // that recompose the full list below. Clear before calling
+        // _PopulateLightFilterNodes, which only appends.
+        _lightFilterCoordSysIds.clear();
+        _PopulateLightFilterNodes(id, _lightShaderType, filters, sceneDelegate,
+            renderParam, riley, &filterNodes, &_lightFilterCoordSysIds,
+            &_lightFilterLinks);
 
         const riley::ShadingNetwork light {
             static_cast<uint32_t>(lightNodes.size()),
@@ -852,10 +904,6 @@ HdPrmanLight::Sync(HdSceneDelegate *sceneDelegate,
             TRACE_SCOPE("riley::ModifyLightShader");
             riley->ModifyLightShader(_shaderId, &light, &filter);
         }
-    }
-
-    if (_lightFilterParentCoordSysId != riley::CoordinateSystemId::InvalidId()) {
-        coordSysIds.push_back(_lightFilterParentCoordSysId);
     }
 
     if (dirtyLightInstance) {
@@ -959,7 +1007,13 @@ HdPrmanLight::Sync(HdSceneDelegate *sceneDelegate,
         TF_DEBUG(HDPRMAN_LIGHT_LINKING).Msg("HdPrman: Light <%s> grouping "
             "membership '%s'\n", id.GetText(), membership.c_str());
 
-        // Convert coordinate system ids to list
+        // Recompose per-filter and parent coordinate system IDs so a
+        // transform-only sync still provides the full list to Riley.
+        std::vector<riley::CoordinateSystemId> coordSysIds =
+            _lightFilterCoordSysIds;
+        if (_lightFilterParentCoordSysId != riley::CoordinateSystemId::InvalidId()) {
+            coordSysIds.push_back(_lightFilterParentCoordSysId);
+        }
         const riley::CoordinateSystemList coordSysList = {
             unsigned(coordSysIds.size()), coordSysIds.data()
         };

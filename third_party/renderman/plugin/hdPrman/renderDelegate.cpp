@@ -70,11 +70,9 @@
 #include "pxr/imaging/hd/renderCapabilitiesSchema.h"
 #include "pxr/imaging/hd/retainedDataSource.h"
 #endif
-#if PXR_VERSION >= 2208
 #include "hdPrman/cone.h"
 #include "hdPrman/cylinder.h"
 #include "hdPrman/sphere.h"
-#endif
 #if PXR_VERSION >= 2308
 #include "hdPrman/displayFilter.h"
 #if _PRMANAPI_VERSION_MAJOR_ >= 27
@@ -204,11 +202,13 @@ TF_DEFINE_PRIVATE_TOKENS(
     (ri)
     ((outputsRi, "outputs:ri"))
     ((mtlxRenderContext, "mtlx"))
+    ((hvisualizeRenderContext, "hvisualize"))
     (renderCameraPath)
     (DefaultMayaLight)
     (__FnKat_bbox)
     (viewerMouseClick)
     ((houdiniInteractive, "houdini:interactive"))
+    ((houdiniViewport, "houdini:viewport"))
     (volumeFilter)
 );
 
@@ -237,11 +237,9 @@ TF_DEFINE_PUBLIC_TOKENS(HdAspectRatioConformPolicyTokens,
 
 const TfTokenVector HdPrmanRenderDelegate::SUPPORTED_RPRIM_TYPES =
 {
-#if PXR_VERSION >= 2208
     HdPrimTypeTokens->cone,
     HdPrimTypeTokens->cylinder,
     HdPrimTypeTokens->sphere,
-#endif
     HdPrimTypeTokens->mesh,
     HdPrimTypeTokens->basisCurves,
     HdPrimTypeTokens->points,
@@ -353,6 +351,7 @@ HdPrmanRenderDelegate::HdPrmanRenderDelegate(
                      xpuCpuConfig,
                      xpuGpuConfig,
                      _GetExtraArgs(settingsMap)))
+  , _isHoudiniViewport(false)
 {
     if(_renderParam->IsValid()) {
         _Initialize();
@@ -568,14 +567,12 @@ HdPrmanRenderDelegate::CreateRprim(TfToken const& typeId,
         return new HdPrman_Mesh(rprimId, false /* isMeshLight */);
     } else if (typeId == HdPrimTypeTokens->basisCurves) {
         return new HdPrman_BasisCurves(rprimId);
-#if PXR_VERSION >= 2208
     } if (typeId == HdPrimTypeTokens->cone) {
         return new HdPrman_Cone(rprimId);
     } if (typeId == HdPrimTypeTokens->cylinder) {
         return new HdPrman_Cylinder(rprimId);
     } if (typeId == HdPrimTypeTokens->sphere) {
         return new HdPrman_Sphere(rprimId);
-#endif
     } else if (typeId == HdPrimTypeTokens->points) {
         return new HdPrman_Points(rprimId);
     } else if (typeId == HdPrimTypeTokens->volume) {
@@ -802,11 +799,21 @@ HdPrmanRenderDelegate::GetMaterialBindingPurpose() const
 TfTokenVector
 HdPrmanRenderDelegate::GetMaterialRenderContexts() const
 {
+    TfTokenVector contexts;
+
+    // From H22.0, the visualize VOP used for soloing materials in Solaris
+    // generates a "ND_surface_unlit" in the "hvisualize" render context.
+    if (_isHoudiniViewport) {
+        contexts.push_back(_tokens->hvisualizeRenderContext);
+    }
+
+    contexts.push_back(_tokens->ri);
+
 #ifdef PXR_MATERIALX_SUPPORT_ENABLED
-    return {_tokens->ri, _tokens->mtlxRenderContext};
-#else
-    return {_tokens->ri};
+    contexts.push_back(_tokens->mtlxRenderContext);
 #endif
+
+    return contexts;
 }
 
 TfTokenVector
@@ -850,6 +857,11 @@ HdPrmanRenderDelegate::SetRenderSetting(TfToken const &key,
     if (key == _tokens->viewerMouseClick || key == _tokens->houdiniInteractive)
         return;
 
+    if(key == _tokens->houdiniViewport) {
+        _isHoudiniViewport = true;
+        return;
+    }
+
     HdRenderDelegate::SetRenderSetting(key, value);
 
     if(key == _tokens->renderCameraPath)
@@ -859,8 +871,8 @@ HdPrmanRenderDelegate::SetRenderSetting(TfToken const &key,
         // the shutter of the active camera can be passed to riley,
         // prior to handling any geometry.
         SdfPath camPath = value.UncheckedGet<SdfPath>();
-        _renderParam->GetCameraContext().SetCameraPath(camPath);
-        _renderParam->GetCameraContext().MarkCameraInvalid(camPath);
+        _renderParam->GetCameraContext().SetActiveCameraPath(camPath);
+        _renderParam->GetCameraContext().MarkCameraInvalidIfActive(camPath);
         HdRenderIndex *renderIndex = GetRenderIndex();
         if(renderIndex) {
             // Needed to trigger call to

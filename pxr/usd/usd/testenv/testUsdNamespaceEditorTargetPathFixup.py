@@ -2607,6 +2607,218 @@ class TestUsdNamespaceEditorTargetPathFixup(unittest.TestCase):
             stage.GetAttributeAtPath("/Root/Moved_C.c_attr").GetConnections(),
             ["/Root/Moved_B.b_attr"])
 
+    def test_LocalVariant(self):
+        def _VerifyAndApplyEdits(editor):
+            result = editor.CanApplyEdits()
+            self.assertTrue(result)
+            self.assertTrue(len(result.warnings) == 0)
+            self.assertTrue(editor.ApplyEdits())
+
+        # Test path expression fixup within a local variant
+        varLayer = Sdf.Layer.CreateAnonymous()
+        varLayerImportString = '''#usda 1.0
+        def "Root"
+        {
+            def "A" (
+                variantSets = ["v"]
+            )
+            {
+                variantSet "v" = {
+                    "x" {
+                        custom int conn
+                        prepend int conn.connect = [</Root/B.attr>]  
+
+                        custom rel rel
+                        prepend rel rel = [</Root/B>, </Root/B.attr>]
+                    }
+                }
+            }
+
+            def "B" ()
+            {
+                custom int attr
+            }
+        }'''
+
+        varLayer.ImportFromString(varLayerImportString)
+
+        # The session layer sets the variant selection for varLayer
+        sessionLayer  = Sdf.Layer.CreateAnonymous("session.usda")
+        sessionLayer.ImportFromString('''#usda 1.0
+            over "Root" () {
+                over "A" ( 
+                    variants = { string v = "x" }
+                ) { }
+            }
+        ''')
+
+        varStage = Usd.Stage.Open(varLayer, sessionLayer)
+        editor = Usd.NamespaceEditor(varStage)
+
+        # Property rename
+        editor.MovePropertyAtPath("/Root/B.attr", "/Root/B.renamed")
+        _VerifyAndApplyEdits(editor)
+        self.assertEqual(
+            varStage.GetAttributeAtPath('/Root/A.conn').GetConnections(),
+            ['/Root/B.renamed'])
+        self.assertEqual(
+            varStage.GetRelationshipAtPath('/Root/A.rel').GetTargets(),
+            ['/Root/B', '/Root/B.renamed'])
+        self.assertEqual(
+            varLayer.GetObjectAtPath('/Root/A{v=x}.conn').GetInfo(
+                Sdf.AttributeSpec.ConnectionPathsKey),
+            Sdf.PathListOp.Create(prependedItems = ['/Root/B.renamed']))
+        self.assertEqual(
+            varLayer.GetRelationshipAtPath('/Root/A{v=x}.rel').GetInfo(
+                Sdf.RelationshipSpec.TargetsKey),
+            Sdf.PathListOp.Create(prependedItems = ['/Root/B', '/Root/B.renamed']))
+
+        # Prim rename
+        editor.MovePrimAtPath("/Root/B", "/Root/Renamed")
+        _VerifyAndApplyEdits(editor)
+        self.assertEqual(
+            varStage.GetAttributeAtPath('/Root/A.conn').GetConnections(),
+            ['/Root/Renamed.renamed'])
+        self.assertEqual(
+            varStage.GetRelationshipAtPath('/Root/A.rel').GetTargets(),
+            ['/Root/Renamed', '/Root/Renamed.renamed'])
+        self.assertEqual(
+            varLayer.GetObjectAtPath('/Root/A{v=x}.conn').GetInfo(
+                Sdf.AttributeSpec.ConnectionPathsKey),
+            Sdf.PathListOp.Create(prependedItems = ['/Root/Renamed.renamed']))
+        self.assertEqual(
+            varLayer.GetRelationshipAtPath('/Root/A{v=x}.rel').GetInfo(
+                Sdf.RelationshipSpec.TargetsKey),
+            Sdf.PathListOp.Create(prependedItems = ['/Root/Renamed', '/Root/Renamed.renamed']))
+
+         # Property reparent
+        editor.MovePropertyAtPath("/Root/Renamed.renamed", "/Root.moved")
+        _VerifyAndApplyEdits(editor)
+        self.assertEqual(
+            varStage.GetAttributeAtPath('/Root/A.conn').GetConnections(),
+            ['/Root.moved'])
+        self.assertEqual(
+            varStage.GetRelationshipAtPath('/Root/A.rel').GetTargets(),
+            ['/Root/Renamed', '/Root.moved'])
+        self.assertEqual(
+            varLayer.GetObjectAtPath('/Root/A{v=x}.conn').GetInfo(
+                Sdf.AttributeSpec.ConnectionPathsKey),
+            Sdf.PathListOp.Create(prependedItems = ['/Root.moved']))
+        self.assertEqual(
+            varLayer.GetRelationshipAtPath('/Root/A{v=x}.rel').GetInfo(
+                Sdf.RelationshipSpec.TargetsKey),
+            Sdf.PathListOp.Create(prependedItems = ['/Root/Renamed', '/Root.moved']))
+
+        # Prim reparent
+        editor.MovePrimAtPath("/Root/Renamed", "/Moved")
+        _VerifyAndApplyEdits(editor)
+        self.assertEqual(
+            varStage.GetAttributeAtPath('/Root/A.conn').GetConnections(),
+            ['/Root.moved'])
+        self.assertEqual(
+            varStage.GetRelationshipAtPath('/Root/A.rel').GetTargets(),
+            ['/Moved', '/Root.moved'])
+        self.assertEqual(
+            varLayer.GetObjectAtPath('/Root/A{v=x}.conn').GetInfo(
+                Sdf.AttributeSpec.ConnectionPathsKey),
+            Sdf.PathListOp.Create(prependedItems = ['/Root.moved']))
+        self.assertEqual(
+            varLayer.GetRelationshipAtPath('/Root/A{v=x}.rel').GetInfo(
+                Sdf.RelationshipSpec.TargetsKey),
+            Sdf.PathListOp.Create(prependedItems = ['/Moved', '/Root.moved']))
+
+        # Property delete
+        editor.DeletePropertyAtPath("/Root.moved")
+        _VerifyAndApplyEdits(editor)
+        self.assertEqual(
+            varStage.GetAttributeAtPath('/Root/A.conn').GetConnections(),
+            [])
+        self.assertEqual(
+            varStage.GetRelationshipAtPath('/Root/A.rel').GetTargets(),
+            ['/Moved'])
+        self.assertEqual(
+            varLayer.GetObjectAtPath('/Root/A{v=x}.conn').GetInfo(
+                Sdf.AttributeSpec.ConnectionPathsKey),
+            Sdf.PathListOp.Create())
+        self.assertEqual(
+            varLayer.GetRelationshipAtPath('/Root/A{v=x}.rel').GetInfo(
+                Sdf.RelationshipSpec.TargetsKey),
+            Sdf.PathListOp.Create(prependedItems = ['/Moved']))
+        
+        # Prim delete
+        editor.DeletePrimAtPath("/Moved")
+        _VerifyAndApplyEdits(editor)
+        self.assertEqual(
+            varStage.GetAttributeAtPath('/Root/A.conn').GetConnections(),
+            [])
+        self.assertEqual(
+            varStage.GetRelationshipAtPath('/Root/A.rel').GetTargets(),
+            [])
+        self.assertEqual(
+            varLayer.GetObjectAtPath('/Root/A{v=x}.conn').GetInfo(
+                Sdf.AttributeSpec.ConnectionPathsKey),
+            Sdf.PathListOp.Create())
+        self.assertEqual(
+            varLayer.GetRelationshipAtPath('/Root/A{v=x}.rel').GetInfo(
+                Sdf.RelationshipSpec.TargetsKey),
+            Sdf.PathListOp.Create())
+
+        # Reset varLayer for the next test case and then mute varStage's 
+        # session layer. This will remove the variant selection so that we can 
+        # test the effects of namespace edits on variants that are not selected.
+        with Sdf.ChangeBlock():
+            varLayer.ImportFromString(varLayerImportString)
+        varStage.MuteLayer(sessionLayer.identifier)
+
+        # Verify the conns/rels have returned to their original value, but
+        # no longer compose onto the stage.
+        self.assertFalse(varStage.GetAttributeAtPath('/Root/A.conn'))
+        self.assertFalse(varStage.GetRelationshipAtPath('/Root/A.rel'))
+        self.assertEqual(
+            varLayer.GetObjectAtPath('/Root/A{v=x}.conn').GetInfo(
+                Sdf.AttributeSpec.ConnectionPathsKey),
+            Sdf.PathListOp.Create(prependedItems = ['/Root/B.attr']))
+        self.assertEqual(
+            varLayer.GetRelationshipAtPath('/Root/A{v=x}.rel').GetInfo(
+                Sdf.RelationshipSpec.TargetsKey),
+            Sdf.PathListOp.Create(prependedItems = ['/Root/B', '/Root/B.attr']))
+
+        # Do a rename
+        editor.MovePrimAtPath("/Root/B", "/Root/Renamed")
+        _VerifyAndApplyEdits(editor)
+
+        # Verify that the conn and rel were not updated.
+        self.assertFalse(varStage.GetAttributeAtPath('/Root/A.conn'))
+        self.assertFalse(varStage.GetRelationshipAtPath('/Root/A.rel'))
+        self.assertEqual(
+            varLayer.GetObjectAtPath('/Root/A{v=x}.conn').GetInfo(
+                Sdf.AttributeSpec.ConnectionPathsKey),
+            Sdf.PathListOp.Create(prependedItems = ['/Root/B.attr']))
+        self.assertEqual(
+            varLayer.GetRelationshipAtPath('/Root/A{v=x}.rel').GetInfo(
+                Sdf.RelationshipSpec.TargetsKey),
+            Sdf.PathListOp.Create(prependedItems = ['/Root/B', '/Root/B.attr']))
+
+        # Unmute the session layer to restore the variant selection.
+        varStage.UnmuteLayer(sessionLayer.identifier)
+
+        # Verify that the conn and rel are still unchanged on both the layer 
+        # and the stage.
+        self.assertEqual(
+            varStage.GetAttributeAtPath('/Root/A.conn').GetConnections(),
+            ['/Root/B.attr'])
+        self.assertEqual(
+            varStage.GetRelationshipAtPath('/Root/A.rel').GetTargets(),
+            ['/Root/B', '/Root/B.attr'])
+        self.assertEqual(
+            varLayer.GetObjectAtPath('/Root/A{v=x}.conn').GetInfo(
+                Sdf.AttributeSpec.ConnectionPathsKey),
+            Sdf.PathListOp.Create(prependedItems = ['/Root/B.attr']))
+        self.assertEqual(
+            varLayer.GetRelationshipAtPath('/Root/A{v=x}.rel').GetInfo(
+                Sdf.RelationshipSpec.TargetsKey),
+            Sdf.PathListOp.Create(prependedItems = ['/Root/B', '/Root/B.attr']))
+        
     def test_NonDefaultPrims(self):
         # The goal of this test is to verify that relationships and attribute 
         # connections located on prims that are abstract, undefined, unloaded, 
@@ -2735,6 +2947,142 @@ class TestUsdNamespaceEditorTargetPathFixup(unittest.TestCase):
         bPrim.Unload()
 
         _EditAndVerifyNonDefaultPrims(unloadedLayer, unloadedStage)
+
+    def test_EmbeddedTargetPaths(self):
+        # The goal of this test is to verify that targets and connections are
+        # updated when the edited object is referred to only by a target path
+        # embedded in them, such as /B.bar in </C.summed[/B.bar]>.
+
+        layerContents = '''#usda 1.0
+        def "A"
+        {
+        }
+
+        def "B"
+        {
+            int bar
+        }
+
+        def "C"
+        {
+            int summed.connect = </B.bar>
+            rel r = </A>
+        }
+
+        def "D"
+        {
+            rel bundles = [</C.summed[/B.bar]>, </C.r[/A].ra>]
+            int in.connect = [</C.summed[/B.bar]>, </C.r[/A].ra>]
+        }
+
+        def "E"
+        {
+            rel nested = </D.bundles[/C.summed[/B.bar]]>
+        }
+        '''
+
+        def _ApplyEditAndVerify(editFn, expected):
+            layer = Sdf.Layer.CreateAnonymous()
+            layer.ImportFromString(layerContents)
+            stage = Usd.Stage.Open(layer)
+            editor = Usd.NamespaceEditor(stage)
+            self.assertTrue(editFn(editor))
+            result = editor.CanApplyEdits()
+            self.assertTrue(result)
+            self.assertFalse(result.warnings)
+            self.assertTrue(editor.ApplyEdits())
+
+            for path, items in expected.items():
+                path = Sdf.Path(path)
+                spec = layer.GetPropertyAtPath(path)
+                self.assertTrue(spec, path)
+                fieldName = 'targetPaths' \
+                    if isinstance(spec, Sdf.RelationshipSpec) \
+                    else 'connectionPaths'
+                self.assertEqual(spec.GetInfo(fieldName),
+                                 Sdf.PathListOp.CreateExplicit(items), path)
+
+        # Move a prim named only inside embedded target paths.
+        _ApplyEditAndVerify(
+            lambda editor: editor.MovePrimAtPath('/B', '/B2'), {
+                '/C.summed' : ['/B2.bar'],
+                '/C.r' : ['/A'],
+                '/D.bundles' : ['/C.summed[/B2.bar]', '/C.r[/A].ra'],
+                '/D.in' : ['/C.summed[/B2.bar]', '/C.r[/A].ra'],
+                '/E.nested' : ['/D.bundles[/C.summed[/B2.bar]]'],
+            })
+
+        # Same as above, for the relational attribute form.
+        _ApplyEditAndVerify(
+            lambda editor: editor.MovePrimAtPath('/A', '/A2'), {
+                '/C.summed' : ['/B.bar'],
+                '/C.r' : ['/A2'],
+                '/D.bundles' : ['/C.summed[/B.bar]', '/C.r[/A2].ra'],
+                '/D.in' : ['/C.summed[/B.bar]', '/C.r[/A2].ra'],
+                '/E.nested' : ['/D.bundles[/C.summed[/B.bar]]'],
+            })
+
+        # Rename a property named only inside embedded target paths.
+        _ApplyEditAndVerify(
+            lambda editor: editor.MovePropertyAtPath('/B.bar', '/B.baz'), {
+                '/C.summed' : ['/B.baz'],
+                '/D.bundles' : ['/C.summed[/B.baz]', '/C.r[/A].ra'],
+                '/D.in' : ['/C.summed[/B.baz]', '/C.r[/A].ra'],
+                '/E.nested' : ['/D.bundles[/C.summed[/B.baz]]'],
+            })
+
+        # Move the prim that is the prefix of the outer paths.
+        _ApplyEditAndVerify(
+            lambda editor: editor.MovePrimAtPath('/C', '/C2'), {
+                '/C2.summed' : ['/B.bar'],
+                '/C2.r' : ['/A'],
+                '/D.bundles' : ['/C2.summed[/B.bar]', '/C2.r[/A].ra'],
+                '/D.in' : ['/C2.summed[/B.bar]', '/C2.r[/A].ra'],
+                '/E.nested' : ['/D.bundles[/C2.summed[/B.bar]]'],
+            })
+
+        # Deleting a prim named only inside embedded target paths deletes the
+        # targets and connections that refer to it, just as it does for
+        # targets and connections that refer to it directly.
+        _ApplyEditAndVerify(
+            lambda editor: editor.DeletePrimAtPath('/B'), {
+                '/C.summed' : [],
+                '/C.r' : ['/A'],
+                '/D.bundles' : ['/C.r[/A].ra'],
+                '/D.in' : ['/C.r[/A].ra'],
+                '/E.nested' : [],
+            })
+
+        # An embedded target path authored across a composition arc can't be
+        # fixed up without relocates, so it produces the same warning as a
+        # plain target path does.
+        refLayer = Sdf.Layer.CreateAnonymous()
+        refLayer.ImportFromString('''#usda 1.0
+        def "Model"
+        {
+            rel plain = </Model/B.bar>
+            rel embedded = </Model/C.summed[/Model/B.bar]>
+        }
+        ''')
+        rootLayer = Sdf.Layer.CreateAnonymous()
+        rootLayer.ImportFromString('''#usda 1.0
+        def "Root" (
+            references = @''' + refLayer.identifier + '''@</Model>
+        )
+        {
+            def "B"
+            {
+                int bar
+            }
+        }
+        ''')
+        editor = Usd.NamespaceEditor(Usd.Stage.Open(rootLayer))
+        self.assertTrue(editor.MovePrimAtPath('/Root/B', '/Root/B2'))
+        result = editor.CanApplyEdits()
+        self.assertTrue(result)
+        self.assertEqual(len(result.warnings), 2)
+        self.assertTrue(any("'/Root.plain'" in w for w in result.warnings))
+        self.assertTrue(any("'/Root.embedded'" in w for w in result.warnings))
 
 if __name__ == '__main__':
     unittest.main()

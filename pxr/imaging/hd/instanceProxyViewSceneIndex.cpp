@@ -97,6 +97,9 @@ struct HdInstanceProxyViewSceneIndex::_Impl
     bool
     IsInstancer(const SdfPath &primPath) const;
 
+    std::optional<SdfPath>
+    GetInstancerPrimPath(const SdfPath &outermostInstancePath) const;
+
     SdfPathVector
     ComputeRemappedChildPrimPaths(
         const SdfPath &sourcePath,
@@ -108,7 +111,11 @@ struct HdInstanceProxyViewSceneIndex::_Impl
     void UpdateTracking(const SdfPath &instancerPath);
 
     void RemoveTracking(const SdfPath &instancerPath);
-    
+
+    const SdfPathSet &GetOutermostInstancePrimPaths() const {
+        return _outerInstancePrimPaths;
+    }
+
 private:
     // ------------------------------------------------------------------------
     // Private API
@@ -231,6 +238,17 @@ bool
 HdInstanceProxyViewSceneIndex::_Impl::IsInstancer(const SdfPath &primPath) const
 {
     return _instancerPrimPaths.count(primPath) > 0;
+}
+
+std::optional<SdfPath>
+HdInstanceProxyViewSceneIndex::_Impl::GetInstancerPrimPath(
+    const SdfPath &outermostInstancePath) const
+{
+    const auto it = _instanceInfoMap.find(outermostInstancePath);
+    if (it == _instanceInfoMap.end()) {
+        return std::nullopt;
+    }
+    return it->second.instancerPath;
 }
 
 SdfPathVector
@@ -564,6 +582,19 @@ HdInstanceProxyViewSceneIndex::IsOutermostInstance(const SdfPath &primPath) cons
     return _impl->IsOutermostInstance(primPath);
 }
 
+const SdfPathSet &
+HdInstanceProxyViewSceneIndex::GetAllOutermostInstancePrimPaths() const
+{
+    return _impl->GetOutermostInstancePrimPaths();
+}
+
+std::optional<SdfPath>
+HdInstanceProxyViewSceneIndex::GetInstancerPrimPath(
+    const SdfPath &outermostInstancePath) const
+{
+    return _impl->GetInstancerPrimPath(outermostInstancePath);
+}
+
 bool
 HdInstanceProxyViewSceneIndex::IsInstanceProxy(const SdfPath &primPath) const
 {
@@ -594,7 +625,7 @@ HdInstanceProxyViewSceneIndex::GetPrim(
 
             return {
                 primInPrototype.primType,
-                HdOverlayContainerDataSource::OverlayedContainerDataSources(
+                HdCreateOverlayContainerDataSource(
                     primInPrototype.dataSource,
                     _BuildInstanceProxyDataSource(*optCtx))
             };

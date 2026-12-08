@@ -24,6 +24,7 @@
 #include "pxr/base/gf/vec3f.h"
 #include "pxr/base/tf/envSetting.h"
 #include "pxr/base/tf/getenv.h"
+#include "pxr/base/tf/mallocTag.h"
 #include "pxr/base/tf/scopeDescription.h"
 #include "pxr/base/tf/staticData.h"
 #include "pxr/base/tf/staticTokens.h"
@@ -395,7 +396,8 @@ _ConvertNodes(
     }
     if (sn.type == riley::ShadingNode::Type::k_Displacement ||
         sn.type == riley::ShadingNode::Type::k_Light ||
-        sn.type == riley::ShadingNode::Type::k_LightFilter
+        sn.type == riley::ShadingNode::Type::k_LightFilter ||
+        sn.type == riley::ShadingNode::Type::k_Bxdf
 #if _PRMANAPI_VERSION_MAJOR_ >= 27 && HD_API_VERSION >= 93
         || sn.type == riley::ShadingNode::Type::k_VolumeFilter
 #endif
@@ -563,8 +565,9 @@ _ConvertNodes(
         SdrShaderPropertyConstPtr downstreamProp =
             sdrEntry->GetShaderInput(connEntry.first);
         if (!downstreamProp) {
-            TF_WARN("Unknown downstream property %s in <%s>",
-                    connEntry.first.data(), id.GetText());
+            TF_WARN("Unknown downstream property %s.%s (%s) in <%s>",
+                    nodePath.GetText(), connEntry.first.data(), 
+                    sdrEntry->GetName().c_str(), id.GetText());
             continue;
         }
         RtUString name(downstreamProp->GetImplementationName().c_str());
@@ -828,6 +831,8 @@ HdPrmanMaterial::_SyncToRileyWithLock(
     HdSceneDelegate *sceneDelegate,
     riley::Riley *riley)
 {
+    TfAutoMallocTag mallocTag("hdPrman", "Materials");
+
     SdfPath const& id = GetId();
     VtValue hdMatVal = sceneDelegate->GetMaterialResource(id);
 

@@ -18,6 +18,7 @@ pxr_library(usdImaging
         sdf
         usd
         usdGeom
+        usdHydra
         usdLux
         usdRender
         usdShade
@@ -72,6 +73,7 @@ pxr_library(usdImaging
         resolvedAttributeCache
         instancerContext
         stageSceneIndex
+        stageSceneIndexInterface
         selectionSceneIndex
         tokens
         apiSchemaAdapter
@@ -168,12 +170,25 @@ pxr_library(usdImaging
 
     PRIVATE_HEADERS
         dataSourceImplicits-Impl.h
+    
+    CPPFILES
+        renderPassPruneSceneIndexPlugin.cpp
 
     RESOURCE_FILES
         plugInfo.json
 )
 
 # Build tests
+pxr_build_test(testUsdImagingCoordSysBindingEdits
+    LIBRARIES
+        usdImaging
+        hd
+        usd
+        sdf
+        tf
+    CPPFILES
+        testenv/testUsdImagingCoordSysBindingEdits.cpp
+)
 pxr_build_test(testUsdImagingDataSourceAttribute
     LIBRARIES
         usdImaging
@@ -227,12 +242,21 @@ pxr_build_test(testUsdImagingMaterialBinding
         usdShade
         usd
         hd
-        garch
         tf
         gf
         vt
     CPPFILES
         testenv/testUsdImagingMaterialBinding.cpp
+)
+pxr_build_test(testUsdImagingMaterialAdapter
+    LIBRARIES
+        usdImaging
+        usdShade
+        usd
+        hd
+        tf
+    CPPFILES
+        testenv/testUsdImagingMaterialAdapter.cpp
 )
 pxr_build_test(testUsdImagingNestedInstancingCategories
     LIBRARIES
@@ -253,10 +277,30 @@ pxr_build_test(testUsdImagingPrimvarUtils
 pxr_build_test(testUsdImagingRerootingSceneIndex
     LIBRARIES
         usdImaging
+        usd
+        sdf
         hd
-        vt
     CPPFILES
         testenv/testUsdImagingRerootingSceneIndex.cpp
+)
+pxr_build_test(testUsdImagingNiAggregationNonDescendantPaths
+    LIBRARIES
+        usdImaging
+        hd
+        sdf
+        tf
+    CPPFILES
+        testenv/testUsdImagingNiAggregationNonDescendantPaths.cpp
+)
+pxr_build_test(testUsdImagingNiCoordSysBinding
+    LIBRARIES
+        usdImaging
+        hd
+        usd
+        sdf
+        tf
+    CPPFILES
+        testenv/testUsdImagingNiCoordSysBinding.cpp
 )
 pxr_build_test(testUsdImagingRootPrim
     LIBRARIES
@@ -298,6 +342,26 @@ pxr_build_test(testUsdImagingStageSceneIndexContents
     CPPFILES
         testenv/testUsdImagingStageSceneIndexContents.cpp
 )
+pxr_build_test(testUsdImagingSubdivisionTags
+    LIBRARIES
+        usdImaging
+        usdGeom
+        usd
+        hd
+        tf
+    CPPFILES
+        testenv/testUsdImagingSubdivisionTags.cpp
+)
+pxr_build_test(testUsdImagingSubdivisionTagsLegacyDelegate
+    LIBRARIES
+        usdImaging
+        usdGeom
+        usd
+        hd
+        tf
+    CPPFILES
+        testenv/testUsdImagingSubdivisionTagsLegacyDelegate.cpp
+)
 pxr_build_test(testUsdImagingColorSpace
     LIBRARIES
         usdImaging
@@ -313,6 +377,15 @@ pxr_build_test(testUsdImagingInstanceProxyTraversal
         sdf
     CPPFILES
         testenv/testUsdImagingInstanceProxyTraversal.cpp
+)
+pxr_build_test(testUsdImagingCollectionExpressionEvaluation
+    LIBRARIES
+        usdImaging
+        hd
+        usd
+        sdf
+    CPPFILES
+        testenv/testUsdImagingCollectionExpressionEvaluation.cpp
 )
 pxr_build_test(testUsdImagingCollectionPredicateLibrary
     LIBRARIES
@@ -345,11 +418,24 @@ pxr_register_test(testUsdImagingExcluded
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testUsdImagingExcluded"
     EXPECTED_RETURN_CODE 0
 )
+
 # Tests that rely on plugins aren't currently supported in static builds.
 if (BUILD_SHARED_LIBS)
     pxr_register_test(testUsdImagingMaterialBinding
-        COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testUsdImagingMaterialBinding"
+        COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testUsdImagingMaterialBinding -stage model.usda -validateBindingsFor /Model/Geom/Parent/mesh"
         TESTENV testenv/testUsdImagingMaterialBinding
+        EXPECTED_RETURN_CODE 0
+    )
+    pxr_register_test(testUsdImagingMaterialBindingNI
+        COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testUsdImagingMaterialBinding -stage ni-collection-material-binding.usda -validateBindingsFor /not_instanced/geo/cube /instanced/geo/cube"
+        TESTENV testenv/testUsdImagingMaterialBinding
+        EXPECTED_RETURN_CODE 0
+        ENV
+            USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1
+    )
+    pxr_register_test(testUsdImagingMaterialAdapter
+        COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testUsdImagingMaterialAdapter -stage model.usda"
+        TESTENV testenv/testUsdImagingMaterialAdapter
         EXPECTED_RETURN_CODE 0
     )
     pxr_register_test(testUsdImagingColorSpace
@@ -357,7 +443,16 @@ if (BUILD_SHARED_LIBS)
         TESTENV testenv/testUsdImagingColorSpace
         EXPECTED_RETURN_CODE 0
     )
-endif()
+    pxr_register_test(testUsdImagingNiCoordSysBinding
+        COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testUsdImagingNiCoordSysBinding"
+        EXPECTED_RETURN_CODE 0
+    )
+    pxr_register_test(testUsdImagingCoordSysBindingEdits
+        COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testUsdImagingCoordSysBindingEdits"
+        EXPECTED_RETURN_CODE 0
+    )
+endif() # BUILD_SHARED_LIBS
+
 pxr_register_test(testUsdImagingNestedInstancingCategories
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testUsdImagingNestedInstancingCategories"
     TESTENV testenv/testUsdImagingNestedInstancingCategories
@@ -373,6 +468,12 @@ pxr_register_test(testUsdImagingRerootingSceneIndex
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testUsdImagingRerootingSceneIndex"
     EXPECTED_RETURN_CODE 0
 )
+pxr_register_test(testUsdImagingNiAggregationNonDescendantPaths
+    COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testUsdImagingNiAggregationNonDescendantPaths"
+    EXPECTED_RETURN_CODE 0
+    ENV
+        USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1
+)
 pxr_register_test(testUsdImagingRootPrim
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testUsdImagingRootPrim"
     EXPECTED_RETURN_CODE 0
@@ -386,9 +487,19 @@ pxr_register_test(testUsdImagingStageSceneIndex
     TESTENV testenv/testUsdImagingStageSceneIndex
     EXPECTED_RETURN_CODE 0
 )
+pxr_register_test(testUsdImagingSubdivisionTags
+    COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testUsdImagingSubdivisionTags"
+)
+
+pxr_register_test(testUsdImagingSubdivisionTagsLegacyDelegate
+    COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testUsdImagingSubdivisionTagsLegacyDelegate"
+)
+
 pxr_register_test(testUsdImagingStageSceneIndexContents
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testUsdImagingStageSceneIndexContents basic.usda basic.txt"
     TESTENV testenv/testUsdImagingStageSceneIndexContents
+    ENV
+        USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1
     EXPECTED_RETURN_CODE 0
     DIFF_COMPARE
         basic.txt
@@ -412,6 +523,24 @@ pxr_register_test(testUsdImagingInstanceProxyTraversal_2
         2_ni-2-levels_usdTraversal.txt
         2_ni-2-levels_sceneIndexTraversal.txt
         2_ni-2-levels_sceneIndexInstanceProxyTraversal.txt
+    ENV
+        USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1
+)
+pxr_register_test(testUsdImagingCollectionExpressionEvaluation_1
+    COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testUsdImagingCollectionExpressionEvaluation 1_simple.usda // //Trunk /World/InstanceA /World/InstanceB// //{isa:Sphere}"
+    TESTENV testenv/testUsdImagingCollectionExpressionEvaluation
+    EXPECTED_RETURN_CODE 0
+    DIFF_COMPARE
+        1_simple_collectionExpressionEvaluation.txt
+    ENV
+        USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1
+)
+pxr_register_test(testUsdImagingCollectionExpressionEvaluation_2
+    COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testUsdImagingCollectionExpressionEvaluation 2_ni-2-levels.usda // /World/Chars/Group_1/Humanoids /World/Chars/Group_2/Humanoids// /World/Chars/Group_2/Humanoids/I1 /World/Chars//Cylinder* //Group_1//{isa:Cone}"
+    TESTENV testenv/testUsdImagingCollectionExpressionEvaluation
+    EXPECTED_RETURN_CODE 0
+    DIFF_COMPARE
+        2_ni-2-levels_collectionExpressionEvaluation.txt
     ENV
         USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1
 )

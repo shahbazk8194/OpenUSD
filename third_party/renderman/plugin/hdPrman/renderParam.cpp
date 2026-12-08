@@ -90,6 +90,7 @@
 #include <RixInterfaces.h>
 #include <RixRiCtl.h>
 #include <RixShadingUtils.h>
+#include <stats/Listener.h>
 #include <stats/Logger.h>
 #include <stats/Roz.h>
 #include <stats/Session.h>
@@ -242,6 +243,7 @@ HdPrman_RenderParam::HdPrman_RenderParam(
     _mgr(nullptr),
     _statsSession(nullptr),
     _progressMode(0),
+    _attemptRecovery(0),
     _startTime(0),
     _stopTime(0),
     _riley(nullptr),
@@ -251,6 +253,7 @@ HdPrman_RenderParam::HdPrman_RenderParam(
     _idMap(new HdPrman_IdMap()),
     _sceneLightCount(0),
     _fallbackLightEnabled(false),
+    _cameraContext(this),
     _shutterInterval(HDPRMAN_SHUTTEROPEN_DEFAULT, HDPRMAN_SHUTTERCLOSE_DEFAULT),
     _initRileyOptions(false),
     _sampleFiltersId(riley::SampleFilterId::InvalidId()),
@@ -604,7 +607,7 @@ _IsPrototypeAttribute(TfToken const& primvarName)
 template <typename T>
 static void
 _Convert(HdSceneDelegate *sceneDelegate, SdfPath const& id,
-         HdInterpolation hdInterp, T& params, int expectedSize,
+         HdInterpolation hdInterp, T& params, int elementCount,
          const GfVec2d &shutterInterval,
          float time = 0.f)
 {
@@ -613,10 +616,7 @@ _Convert(HdSceneDelegate *sceneDelegate, SdfPath const& id,
         std::is_same<RtPrimVarList, T>>::value,
         "params must be RtParamList or RtPrimVarList");
 
-    // XXX:TODO: To support array-valued types, we need more
-    // shaping information.  Currently we assume arrays are
-    // simply N scalar values, according to the detail.
-
+    // Label used in diagnostic messages.
     std::string label;
     if constexpr (std::is_same<RtPrimVarList, T>()) {
         label = "primvar";
@@ -624,6 +624,7 @@ _Convert(HdSceneDelegate *sceneDelegate, SdfPath const& id,
         label = "attribute";
     }
 
+    // Convert HdInterpolation to RtDetailType.
     const RtDetailType detail = _RixDetailForHdInterpolation(hdInterp);
 
     TF_DEBUG(HDPRMAN_PRIMVARS)
@@ -656,6 +657,15 @@ _Convert(HdSceneDelegate *sceneDelegate, SdfPath const& id,
                     continue;
                 }
 
+                // elementSize specifies the number of values per element.
+                const size_t expectedArraySize =
+#if HD_API_VERSION >= 104
+                    elementCount * compPrimvar.elementSize;
+#else
+                    elementCount * 1 /* no elementSize available */;
+#endif
+
+
                 RtUString name = _GetPrmanPrimvarName(compPrimvar.name, detail);
 
                 TF_DEBUG(HDPRMAN_PRIMVARS)
@@ -668,11 +678,20 @@ _Convert(HdSceneDelegate *sceneDelegate, SdfPath const& id,
                          TfStringify(val).c_str());
 
                 if (val.IsArrayValued() &&
-                    val.GetArraySize() != static_cast<size_t>(expectedSize)) {
+                    val.GetArraySize() != expectedArraySize) {
+#if HD_API_VERSION >= 104
+                    const int elementSize = compPrimvar.elementSize;
+#else
+                    const int elementSize = 1;
+#endif
                     TF_WARN("<%s> primvar '%s' size (%zu) did not match "
-                            "expected (%d)", id.GetText(),
-                            compPrimvar.name.GetText(), val.GetArraySize(),
-                            expectedSize);
+                            "expected size "
+                            "(%d elements, %d values per element)",
+                            id.GetText(),
+                            compPrimvar.name.GetText(),
+                            val.GetArraySize(),
+                            elementCount,
+                            elementSize);
                     continue;
                 }
 
@@ -702,6 +721,14 @@ _Convert(HdSceneDelegate *sceneDelegate, SdfPath const& id,
         if (primvar.name == HdTokens->points) {
             continue;
         }
+
+        // elementSize specifies the number of values per element.
+        const size_t expectedArraySize =
+#if HD_API_VERSION >= 104
+            elementCount * primvar.elementSize;
+#else
+            elementCount * 1 /* no elementSize available */;
+#endif
 
         // Constant Hydra primvars become either Riley primvars or attributes,
         // depending on prefix and the name.
@@ -859,10 +886,18 @@ _Convert(HdSceneDelegate *sceneDelegate, SdfPath const& id,
         // matches the expected topology size.
         if (hdInterp != HdInterpolationConstant &&
             val.IsArrayValued() &&
-            val.GetArraySize() != static_cast<size_t>(expectedSize)) {
-            TF_WARN("<%s> %s '%s' size (%zu) did not match "
-                    "expected (%d)", id.GetText(), label.c_str(),
-                    primvar.name.GetText(), val.GetArraySize(), expectedSize);
+            val.GetArraySize() != expectedArraySize) {
+#if HD_API_VERSION >= 104
+            const int elementSize = primvar.elementSize;
+#else
+            const int elementSize = 1;
+#endif
+            TF_WARN("<%s> %s '%s' array size (%zu) did not match "
+                    "expected size (%d elements, %d values per element)",
+                    id.GetText(), label.c_str(), primvar.name.GetText(),
+                    val.GetArraySize(),
+                    elementCount,
+                    elementSize);
             continue;
         }
         if constexpr(std::is_same<RtPrimVarList, T>()) {
@@ -897,9 +932,8 @@ HdPrman_ConvertPrimvars(HdSceneDelegate *sceneDelegate, SdfPath const& id,
         HdInterpolationVarying,
         HdInterpolationFaceVarying,
     };
-    // The expected size of each interpolation mode. -1 means any size is
-    // acceptable.
-    const int primvarSizes[] = {
+    // The expected element count for each interpolation mode.
+    const int elementCount[] = {
         1,
         numUniform,
         numVertex,
@@ -909,9 +943,7 @@ HdPrman_ConvertPrimvars(HdSceneDelegate *sceneDelegate, SdfPath const& id,
     const int modeCount = 5;
     for (size_t i = 0; i < modeCount; ++i) {
         _Convert(sceneDelegate, id, hdInterpValues[i], primvars,
-                 primvarSizes[i],
-                 shutterInterval,
-                 time);
+                 elementCount[i], shutterInterval, time);
     }
 }
 
@@ -966,7 +998,8 @@ HdPrman_RenderParam::ConvertAttributes(HdSceneDelegate *sceneDelegate,
         HdInterpolationConstant,
     };
     for (HdInterpolation hdInterp: hdInterpValues) {
-        _Convert(sceneDelegate, id, hdInterp, attrs, 1, GetShutterInterval());
+        _Convert(sceneDelegate, id, hdInterp, attrs,
+                 /* elementCount = */ 1, GetShutterInterval());
     }
 
     // Hydra id -> Riley Rix::k_identifier_name, if it has not already
@@ -1048,10 +1081,14 @@ HdPrman_RenderParam::ConvertAttributes(HdSceneDelegate *sceneDelegate,
         // Integer primvars do not exist in prman, which is why we do this on
         // the attributes instead. Furthermore, all custom attributes like this
         // must be in the "user:" namespace to be accessible from the shader.
-        attrs.SetInteger(
-            RtUString("user:hydra:doubleSided"),
-            sceneDelegate->GetDoubleSided(id) ? 1 : 0
-        );
+        //
+        // Only set this when it varies from the default, in order to minimize
+        // attribute cost.  See UsdPreviewSurfaceParameters.osl for
+        // more details on its use.
+        if (sceneDelegate->GetDoubleSided(id)) {
+            attrs.SetInteger(
+                RtUString("user:hydra:doubleSided"), 1);
+        }
     }
 
     return attrs;
@@ -1196,12 +1233,11 @@ HdPrman_RenderParam::ConvertAndRetainCoordSysBindings(
         // Look up sprim for binding.
         const HdSprim *sprim = sceneDelegate->GetRenderIndex()
             .GetSprim(HdPrimTypeTokens->coordSys, hdId);
-        // Expect there to be an sprim with this id.
-        if (TF_VERIFY(sprim)) {
-            // Expect it to be an HdPrmanCoordSys.
-            const HdPrmanCoordSys *prmanSprim =
-                dynamic_cast<const HdPrmanCoordSys*>(sprim);
-            if (TF_VERIFY(prmanSprim) && prmanSprim->IsValid()) {
+        // If the sprim does not exist at this path, it may have been
+        // pruned.  We do not treat this condition as a warning or error.
+        if (const HdPrmanCoordSys *prmanSprim =
+            dynamic_cast<const HdPrmanCoordSys*>(sprim)) {
+            if (prmanSprim->IsValid()) {
                 // Use the assigned Riley ID.
                 rileyIdVec.push_back(prmanSprim->GetCoordSysId());
             }
@@ -2048,9 +2084,13 @@ HdPrman_RenderParam::_CreateStatsSession(void)
     // Editor for entering data into the scene index
     HdContainerDataSourceEditor editor;
 
-    // Add serverID to the stats hydra scene index, to be picked up by UI code
+    // Add serverID and port to the stats hydra scene index, to be picked up
+    // by UI code.  The port enables direct connection without a stats broker.
     editor.Set(HdDataSourceLocator(TfToken("liveStatsServerId")),
         HdRetainedTypedSampledDataSource<std::string>::New(serverId));
+    editor.Set(HdDataSourceLocator(TfToken("liveStatsPort")),
+        HdRetainedTypedSampledDataSource<int>::New(
+            _statsSession->GetLiveStatsPort()));
 
     // Finalize addition of scene index information
     _statsSceneIndex->AddPrims({{SdfPath("/globals"), TfToken("globals"),
@@ -2152,6 +2192,16 @@ HdPrman_RenderParam::_CreateRiley(const std::string &rileyVariant,
         (std::find(extraArgs.begin(),
                    extraArgs.end(),
                    "-progress") != extraArgs.end() ? 2 : 0);
+
+    auto recoverIter = std::find(extraArgs.begin(), extraArgs.end(), "-recover");
+    if (recoverIter != extraArgs.end())
+    {
+        ++recoverIter;
+        if (recoverIter != extraArgs.end())
+        {
+            _attemptRecovery = (*recoverIter == "1") ? 1 : 0;
+        }
+    }
 
 #if _PRMANAPI_VERSION_MAJOR_ >= 26
     // Initialize internals of PRMan system
@@ -2658,7 +2708,7 @@ HdPrman_RenderParam::CreateRenderViewFromRenderSpec(
     const HdPrman_RenderViewDesc renderViewDesc =
         _ComputeRenderViewDesc(
             renderSpec,
-            GetCameraContext().GetCameraId(),
+            GetCameraContext().GetActiveCameraId(),
             GetActiveIntegratorId(),
             GetSampleFilterList(),
             GetDisplayFilterList(),
@@ -2682,7 +2732,7 @@ HdPrman_RenderParam::CreateRenderViewFromRenderSettingsProducts(
     const HdPrman_RenderViewDesc renderViewDesc =
         _ComputeRenderViewDesc(
             products,
-            GetCameraContext().GetCameraId(),
+            GetCameraContext().GetActiveCameraId(),
             GetActiveIntegratorId(),
             GetSampleFilterList(),
             GetDisplayFilterList(),
@@ -2735,6 +2785,15 @@ HdPrman_RenderParam::_DestroyRiley()
 #if _PRMANAPI_VERSION_MAJOR_ >= 26
     if (_statsSession)
     {
+#if _PRMANAPI_VERSION_MAJOR_ >= 27
+        // Tear down light path listener before removing the session
+        if (_lightPathListener) {
+            _statsSession->DetachListener(_lightPathListener.get());
+            _lightPathListener.reset();
+        }
+        _lightPathFactory.reset();
+#endif
+
         // We own the session, it's our responsibility to tell Roz to remove
         // its reference and free the memory
         stats::RemoveSession(*_statsSession);
@@ -2782,6 +2841,64 @@ HdPrman_RenderParam::_DestroyStatsSession(void)
         _statsSession = nullptr;
     }
 }
+
+#if _PRMANAPI_VERSION_MAJOR_ >= 27
+void
+HdPrman_RenderParam::_LightPathFactoryDeleter::operator()(
+    stats::ListenerFactory* f) const
+{
+    if (f) stats::ReleasePluginListenerFactory(f);
+}
+
+void
+HdPrman_RenderParam::SetLightPathListenerOptions(
+    bool enable,
+    const std::string& outputFilename,
+    int sampleRate,
+    int maxPerPixel)
+{
+    if (!_statsSession) return;
+
+    // Disable: tear down existing listener
+    if (!enable) {
+        if (_lightPathListener) {
+            _statsSession->DetachListener(_lightPathListener.get());
+            _lightPathListener.reset();
+        }
+        _lightPathFactory.reset();
+        return;
+    }
+
+    stats::ListenerConfig cfg;
+    cfg.type    = "lightPath";
+    cfg.name    = "light-path-recorder";
+    cfg.enabled = true;
+    cfg.options["outputFilename"] = outputFilename;
+    cfg.options["sampleRate"]     = std::to_string(sampleRate);
+    cfg.options["maxPerPixel"]    = std::to_string(maxPerPixel);
+
+    // Update existing listener in place if already running
+    if (_lightPathListener) {
+        _lightPathListener->UpdateConfigCallback(cfg);
+        return;
+    }
+
+    // First-time creation
+    _lightPathFactory.reset(stats::GetPluginListenerFactory("lightPath"));
+    if (!_lightPathFactory) {
+        TF_WARN("HdPrman: could not load lightPath listener plugin");
+        return;
+    }
+
+    _lightPathListener.reset(_lightPathFactory->MakeListener(cfg));
+    if (_lightPathListener) {
+        _statsSession->AttachListener(_lightPathListener.get());
+    } else {
+        TF_WARN("HdPrman: could not create lightPath listener");
+        _lightPathFactory.reset();
+    }
+}
+#endif // _PRMANAPI_VERSION_MAJOR_ >= 27
 
 static
 RtParamList
@@ -3086,7 +3203,7 @@ HdPrman_RenderParam::UpdateIntegrator(const HdRenderIndex * const renderIndex)
 
     const riley::ShadingNode node = _ComputeIntegratorNode(
         renderIndex->GetRenderDelegate(),
-        _cameraContext.GetCamera(renderIndex));
+        _cameraContext.GetActiveCamera(renderIndex));
 
     AcquireRiley()->ModifyIntegrator(_integratorId, &node);
 }
@@ -3097,13 +3214,10 @@ HdPrman_RenderParam::_RenderThreadCallback()
     static RtUString const US_RENDERMODE = RtUString("renderMode");
     static RtUString const US_INTERACTIVE = RtUString("interactive");
     static RtUString const US_PROGRESSMODE = RtUString("progressMode");
+    static RtUString const US_ATTEMPTRECOVERY = RtUString("attemptRecovery");
 
-    // Note: this is currently hard-coded because hdprman currently
-    // creates only one single camera (via the camera context).
-    // When this changes, we will need to make sure
-    // the correct name is used here.
     RtUString const &defaultReferenceCamera =
-        GetCameraContext().GetCameraName();
+        GetCameraContext().GetActiveCameraName();
 
     RtParamList renderOptions;
     renderOptions.SetString(US_RENDERMODE, US_INTERACTIVE);
@@ -3111,6 +3225,7 @@ HdPrman_RenderParam::_RenderThreadCallback()
         RixStr.k_dice_referencecamera,
         defaultReferenceCamera);
     renderOptions.SetInteger(US_PROGRESSMODE, _progressMode);
+    renderOptions.SetInteger(US_ATTEMPTRECOVERY, _attemptRecovery);
 
     HdPrman_RenderViewContext &ctx = GetRenderViewContext();
     const riley::RenderViewId renderViewIds[] = { ctx.GetRenderViewId() };
@@ -3160,11 +3275,11 @@ HdPrman_RenderParam::Begin(HdPrmanRenderDelegate *renderDelegate)
             renderDelegate->GetRenderSetting<VtDictionary>(
                 HdPrmanRenderSettingsTokens->experimentalRenderSpec,
                 VtDictionary());
-        SdfPath cameraPath = VtDictionaryGet<SdfPath>(
+        auto cameraPath = VtDictionaryGet<SdfPath>(
             renderSpec,
             HdPrmanExperimentalRenderSpecTokens->camera,
             VtDefault = SdfPath());
-        GetCameraContext().SetCameraPath(cameraPath);
+        GetCameraContext().SetActiveCameraPath(cameraPath);
 
         if(cameraPath.IsEmpty())
         {
@@ -3174,9 +3289,9 @@ HdPrman_RenderParam::Begin(HdPrmanRenderDelegate *renderDelegate)
                 renderDelegate->GetRenderSettingsMap();
             auto it = renderSettings.find(_tokens->renderCameraPath);
             if(it != renderSettings.end()) {
-                std::string renderCameraPath =
-                    it->second.UncheckedGet<std::string>();
-                GetCameraContext().SetCameraPath(SdfPath(renderCameraPath));
+                const SdfPath renderCameraPath {
+                    it->second.UncheckedGet<std::string>() };
+                GetCameraContext().SetActiveCameraPath(renderCameraPath);
             }
         }
     }
@@ -3192,8 +3307,9 @@ HdPrman_RenderParam::Begin(HdPrmanRenderDelegate *renderDelegate)
 void
 HdPrman_RenderParam::_CreateInternalPrims()
 {
-    GetCameraContext().CreateRileyCamera(
-        AcquireRiley(), HdPrman_CameraContext::GetDefaultReferenceCameraName());
+    // Create the fallback camera of last resort and make it active if there is
+    // no other active camera set.
+    GetCameraContext().CreateFallbackCamera();
 
 #ifdef DO_FALLBACK_LIGHTS
     _CreateFallbackLight();
@@ -3260,7 +3376,7 @@ HdPrman_RenderParam::_DeleteInternalPrims()
 
     // Renderview has a handle to the camera, so delete it first.
     GetRenderViewContext().DeleteRenderView(riley);
-    GetCameraContext().DeleteRileyCameraAndClipPlanes(riley);
+    GetCameraContext().DeleteFallbackCamera();
 
     _DeleteAndResetMaterial(riley, &_fallbackMaterialId);
     _DeleteAndResetMaterial(riley, &_fallbackVolumeMaterialId);
@@ -3399,6 +3515,15 @@ HdPrman_RenderParam::SetRileyOptions()
         riley::Riley * const riley = AcquireRiley();
         riley->SetOptions(prunedOptions);
 
+        // Re-assert the active camera. RenderMan requires the active camera
+        // to be the last-modified camera. In XPU, which has more extensive
+        // support for multiple cameras than RIS, the last-modified rule still
+        // affects OSL shader evaluation when shaders access camera params,
+        // which XPU currently treats as global render options. XPU will add
+        // official OSL sec 7.11 camera parameter access in a future release,
+        // which should remove the last-modified requirement under XPU.
+        _cameraContext.ReapplyActiveCamera(_renderDelegate->GetRenderIndex());
+
         TF_DEBUG(HDPRMAN_RENDER_SETTINGS).Msg(
             "SetOptions called on the composed param list:\n  %s\n",
             HdPrmanDebugUtil::RtParamListToString(
@@ -3472,6 +3597,8 @@ HdPrman_RenderParam::End()
     StopRender(true);
     DeleteRenderThread();
     _framebuffer.reset();
+    _denoisedFramebuffer.reset();
+    _denoisedAovIndices.clear();
     _idMap->Clear();
     _DestroyRiley();
 }
@@ -3733,6 +3860,17 @@ _GetOutputParamsAndUpdateRmanNames(
     return params;
 }
 
+static std::string _GetHdPrmanPath() {
+    if (PlugPluginPtr const plugin =
+        PlugRegistry::GetInstance().GetPluginWithName("hdPrman")) {
+        const std::string path = TfGetPathName(plugin->GetPath());
+        if (!path.empty()) {
+            return TfStringCatPaths(path, "hdPrman" ARCH_LIBRARY_SUFFIX);
+        }
+    }
+    return {};
+}
+
 void
 HdPrman_RenderParam::_CreateRileyDisplay(
     const RtUString& productName, const RtUString& productType,
@@ -3741,17 +3879,14 @@ HdPrman_RenderParam::_CreateRileyDisplay(
     RtParamList& displayParams, bool isXpu)
 {
     RtUString driver = productType;
+    RtUString displayName = productName;
+
     if(isXpu) {
         // XPU loads hdPrman as the display plug-in
-        if (productName == RixStr.k_framebuffer) {
-            std::string hdPrmanPath;
-            if (PlugPluginPtr const plugin =
-                PlugRegistry::GetInstance().GetPluginWithName("hdPrman")) {
-                const std::string path = TfGetPathName(plugin->GetPath());
-                if (!path.empty()) {
-                    hdPrmanPath =
-                        TfStringCatPaths(path, "hdPrman" ARCH_LIBRARY_SUFFIX);
-                }
+        static const RtUString us_hydra("hydra");
+        if (driver == us_hydra) {
+            std::string hdPrmanPath = _GetHdPrmanPath();
+            if (!hdPrmanPath.empty()) {
                 driver = RtUString(hdPrmanPath.c_str());
             } else {
                 TF_WARN("Failed to load xpu display plugin\n");
@@ -3760,40 +3895,11 @@ HdPrman_RenderParam::_CreateRileyDisplay(
 
         displayParams.SetString(RixStr.k_Ri_name, productName);
         displayParams.SetString(RixStr.k_Ri_type, productType);
-        if(_framebuffer) {
-            std::lock_guard<std::mutex> lock(_framebuffer->mutex);
-            static const RtUString us_bufferID("bufferID");
-            displayParams.SetInteger(us_bufferID, _framebuffer->id);
-        }
     }
 
     {
         HdPrman_RenderViewDesc::DisplayDesc displayDesc;
-        displayDesc.name = productName;
-        if ((productName == RixStr.k_framebuffer) && _useQN)
-        {
-            // interactive denoiser is turned on
-            std::string hdPrmanPath;
-            if (PlugPluginPtr const plugin =
-                PlugRegistry::GetInstance().GetPluginWithName("hdPrman")) {
-                const std::string path = TfGetPathName(plugin->GetPath());
-                if (!path.empty()) {
-                    hdPrmanPath =
-                        TfStringCatPaths(path, "hdPrman" ARCH_LIBRARY_SUFFIX);
-                }
-                driver = RtUString("quicklyNoiseless");
-                displayParams.SetString(RtUString("dspyDSOPath"), RtUString(hdPrmanPath.c_str()));
-                displayParams.SetInteger(RtUString("cheapPass"), (int) _qnCheapPass);
-                displayParams.SetInteger(RtUString("minSamples"), _qnMinSamples);
-                displayParams.SetInteger(RtUString("interval"), _qnInterval);
-                displayParams.SetInteger(RtUString("normalAsColor"), 1);
-                displayParams.SetInteger(RtUString("immediateClose"), 1);
-            }
-            else
-            {
-                TF_WARN("Failed to load display plugin\n");
-            }
-        }
+        displayDesc.name = displayName;
         displayDesc.driver = driver;
         displayDesc.params = displayParams;
         displayDesc.renderOutputIndices = renderOutputIndices;
@@ -3942,6 +4048,36 @@ _GetAsRtUString(const HdAovSettingsMap & m, const TfToken & key)
     return RtUString(v.GetString().c_str());
 }
 
+static bool _IsDenoiserAov(const RtUString& rmanAovName)
+{
+    // AOVs the quicklyNoiseless denoiser needs as input.
+    // Must match INPUT_CHANNEL_MAP in denoiser code.
+    static const std::set<std::string> denoiserAovs = {
+        "Ci",
+        "mse",
+        "a",
+        "a_mse",
+        "sampleCount",
+        "diffuse",
+        "diffuse_mse",
+        "specular",
+        "specular_mse",
+        "albedo",
+        "albedo_mse",
+        "normal",
+        "normal_mse",
+        "dn_diff",
+        "dn_diff_mse",
+        "dn_spec",
+        "dn_spec_mse",
+        "dn_albedo",
+        "dn_albedo_mse",
+        "dn_normals",
+        "dn_normals_mse",
+    };
+    return denoiserAovs.count(rmanAovName.CStr()) > 0;
+}
+
 void
 HdPrman_RenderParam::CreateFramebufferAndRenderViewFromAovs(
 #if PXR_VERSION >= 2308
@@ -4003,10 +4139,15 @@ HdPrman_RenderParam::CreateFramebufferAndRenderViewFromAovs(
     // Process AOV bindings.
     {
         std::vector<size_t> renderOutputIndices;
+        std::vector<size_t> denoiserOutputIndices;
         HdPrmanFramebuffer::AovDescVector aovDescs;
+        HdPrmanFramebuffer::AovDescVector denoisedAovDescs;
+        _denoisedAovIndices.clear();
 
         std::unordered_map<TfToken, RtUString, TfToken::HashFunctor> sourceNames;
-        for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
+        for (size_t i = 0; i < aovBindings.size(); ++i) {
+            const HdRenderPassAovBinding &aovBinding = aovBindings[i];
+
             TfToken dataType;
             std::string sourceType;
             RtUString rmanAovName(aovBinding.aovName.GetText());
@@ -4034,6 +4175,7 @@ HdPrman_RenderParam::CreateFramebufferAndRenderViewFromAovs(
                 }
             }
 
+            size_t prevRenderOutputCount = renderOutputIndices.size();
             RtUString rule = _AddRenderOutput(rmanAovName,
                                               dataType,
                                               aovFormat,
@@ -4043,35 +4185,103 @@ HdPrman_RenderParam::CreateFramebufferAndRenderViewFromAovs(
                                               &renderViewDesc.renderOutputDescs,
                                               &renderOutputIndices);
 
+            // Add to denoiser indices if a denoiser AOV
+            if (_useQN && _IsDenoiserAov(rmanAovName)) {
+                // Use a loop because _AddRenderOutput may add 2 indices
+                // for Float4 Color (RGB + auto-alpha, e.g. Ci)
+                for (size_t j = prevRenderOutputCount; j < renderOutputIndices.size(); ++j) {
+                    denoiserOutputIndices.push_back(renderOutputIndices[j]);
+                }
+            }
+
+            // Raw framebuffer AOV desc (all AOVs)
             {
                 HdPrmanFramebuffer::AovDesc aovDesc;
                 aovDesc.name = aovBinding.aovName;
                 aovDesc.format = aovFormat;
                 aovDesc.clearValue = aovBinding.clearValue;
                 aovDesc.rule = HdPrmanFramebuffer::ToAccumulationRule(rule);
-
                 aovDescs.push_back(std::move(aovDesc));
             }
+
+            // Denoised framebuffer AOV desc (Ci only)
+            if (_useQN && rmanAovName == RixStr.k_Ci) {
+                HdPrmanFramebuffer::AovDesc aovDesc;
+                aovDesc.name = aovBinding.aovName;
+                aovDesc.format = aovFormat;
+                aovDesc.clearValue = aovBinding.clearValue;
+                aovDesc.rule = HdPrmanFramebuffer::ToAccumulationRule(rule);
+                denoisedAovDescs.push_back(std::move(aovDesc));
+                _denoisedAovIndices.insert(i);
+            }
         }
+
+        // Raw framebuffer
         {
             std::lock_guard<std::mutex> lock(_framebuffer->mutex);
             _framebuffer->CreateAovBuffers(aovDescs);
         }
+
+        // Raw display
         // RMAN-23141: We do NOT want to lock the following call to CreateRileyDisplay since the
         // renderer might want to schedule this display call either immediately or defer to a later
         // time. In the case, it wants to call the display API immediately, holding on to the
         // framebuffer lock will cause issues in case the display API within this thread also wants
         // to do the same.
-        RtParamList displayParams;
+        static const RtUString us_bufferID("bufferID");
+        RtParamList rawDisplayParams;
+        rawDisplayParams.SetInteger(us_bufferID, _framebuffer->id);
         static const RtUString us_hydra("hydra");
         _CreateRileyDisplay(RixStr.k_framebuffer,
                             us_hydra,
                             renderViewDesc,
                             renderOutputIndices,
-                            displayParams,
+                            rawDisplayParams,
                             IsXpu());
 
-        renderViewDesc.cameraId = GetCameraContext().GetCameraId();
+        // Interactive denoiser
+        if (_useQN && !denoiserOutputIndices.empty()) {
+            if (!_denoisedFramebuffer) {
+                _denoisedFramebuffer = std::make_unique<HdPrmanFramebuffer>(GetIdMap());
+            }
+            // Denoised framebuffer
+            {
+                std::lock_guard<std::mutex> lock(_denoisedFramebuffer->mutex);
+                _denoisedFramebuffer->CreateAovBuffers(denoisedAovDescs);
+            }
+
+            // Denoised display
+            RtParamList denoiseDisplayParams;
+            denoiseDisplayParams.SetInteger(us_bufferID, _denoisedFramebuffer->id);
+
+            RtUString denoiseDriver;
+            std::string hdPrmanPath = _GetHdPrmanPath();
+            if (!hdPrmanPath.empty()) {
+                denoiseDriver = RtUString("quicklyNoiseless");
+                denoiseDisplayParams.SetString(RtUString("dspyDSOPath"), RtUString(hdPrmanPath.c_str()));
+                denoiseDisplayParams.SetInteger(RtUString("cheapPass"), (int) _qnCheapPass);
+                denoiseDisplayParams.SetInteger(RtUString("minSamples"), _qnMinSamples);
+                denoiseDisplayParams.SetInteger(RtUString("interval"), _qnInterval);
+                denoiseDisplayParams.SetInteger(RtUString("normalAsColor"), 1);
+                denoiseDisplayParams.SetInteger(RtUString("immediateClose"), 1);
+            } else {
+                TF_WARN("Failed to load display plugin\n");
+                _denoisedFramebuffer.reset();
+                _denoisedAovIndices.clear();
+            }
+
+            if (!denoiseDriver.Empty()) {
+                static const RtUString us_denoisedFramebuffer("denoised_framebuffer");
+                _CreateRileyDisplay(us_denoisedFramebuffer,
+                                    denoiseDriver,
+                                    renderViewDesc,
+                                    denoiserOutputIndices,  // only denoiser AOVs
+                                    denoiseDisplayParams,
+                                    IsXpu());
+            }
+        }
+
+        renderViewDesc.cameraId = GetCameraContext().GetActiveCameraId();
         renderViewDesc.integratorId = GetActiveIntegratorId();
         renderViewDesc.sampleFilterList = GetSampleFilterList();
         renderViewDesc.displayFilterList = GetDisplayFilterList();
@@ -4346,7 +4556,7 @@ HdPrman_RenderParam::CreateRenderViewFromLegacyProducts(
         ++idx;
     }
 
-    renderViewDesc.cameraId = GetCameraContext().GetCameraId();
+    renderViewDesc.cameraId = GetCameraContext().GetActiveCameraId();
     renderViewDesc.integratorId = GetActiveIntegratorId();
     renderViewDesc.resolution = GetResolution();
     renderViewDesc.sampleFilterList = GetSampleFilterList();
@@ -4362,6 +4572,8 @@ HdPrman_RenderParam::DeleteFramebuffer()
 {
     if (_framebuffer) {
         _framebuffer.reset();
+        _denoisedFramebuffer.reset();
+        _denoisedAovIndices.clear();
         return true;
     }
     return false;
@@ -4466,7 +4678,7 @@ HdPrman_RenderParam::UpdateQuickIntegrator(
         const riley::ShadingNode node =
             _ComputeQuickIntegratorNode(
                 renderIndex->GetRenderDelegate(),
-                _cameraContext.GetCamera(renderIndex));
+                _cameraContext.GetActiveCamera(renderIndex));
 
         AcquireRiley()->ModifyIntegrator(
             _quickIntegratorId,
@@ -4536,7 +4748,7 @@ HdPrman_RenderParam::SetRileyShutterIntervalFromCameraContextCameraPath(
         // to the times the shutter begins to open and fully closes
         // respectively.
         if (const HdCamera * const camera =
-                _cameraContext.GetCamera(renderIndex)) {
+                _cameraContext.GetActiveCamera(renderIndex)) {
             shutterInterval[0] = camera->GetShutterOpen();
             shutterInterval[1] = camera->GetShutterClose();
         }
@@ -4601,7 +4813,7 @@ HdPrman_RenderParam::SetRenderSettingsIntegratorNode(
 void
 HdPrman_RenderParam::SetSampleFilterPaths(
     HdSceneDelegate *sceneDelegate,
-    SdfPathVector const &sampleFilterPaths)
+    const VtArray<SdfPath>& sampleFilterPaths)
 {
     if (_sampleFilterPaths != sampleFilterPaths) {
         // Reset the Filter Shading Nodes and update the paths
@@ -4631,7 +4843,7 @@ HdPrman_RenderParam::SetSampleFilterPaths(
 void
 HdPrman_RenderParam::SetDisplayFilterPaths(
     HdSceneDelegate *sceneDelegate,
-    SdfPathVector const &displayFilterPaths)
+    const VtArray<SdfPath>& displayFilterPaths)
 {
     if (_displayFilterPaths != displayFilterPaths) {
         // Reset the Filter Shading Nodes and update the paths
@@ -4813,7 +5025,7 @@ HdPrman_RenderParam::AddDisplayFilter(
 void
 HdPrman_RenderParam::SetEnergyFilterPaths(
     HdSceneDelegate *sceneDelegate,
-    SdfPathVector const &energyFilterPaths)
+    const VtArray<SdfPath>& energyFilterPaths)
 {
     if (_energyFilterPaths != energyFilterPaths) {
         // Delete existing Riley energy filters and reset state
@@ -5050,6 +5262,12 @@ bool
 HdPrman_RenderParam::IsInteractive() const
 {
     return _renderDelegate->IsInteractive();
+}
+
+bool
+HdPrman_RenderParam::UsingHusk() const
+{
+    return _usingHusk;
 }
 
 #if HD_API_VERSION >= 76

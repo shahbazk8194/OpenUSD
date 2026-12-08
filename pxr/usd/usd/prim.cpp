@@ -39,6 +39,7 @@
 #include "pxr/base/tf/ostreamMethods.h"
 #include "pxr/base/tf/pxrTslRobinMap/robin_set.h"
 #include "pxr/base/tf/hash.h"
+#include "pxr/base/tf/span.h"
 
 #include <tbb/concurrent_queue.h>
 #include <tbb/concurrent_unordered_set.h>
@@ -108,27 +109,62 @@ UsdPrim::IsA(const TfToken& schemaFamily,
 
 // Helper implementations for wrapping UsdSchemaRegistry's 
 // FindSchemaInfosInFamily with all possible inputs to the 
-// IsAny/HasAnyAPI#VersionInFamily functions.
+// IsAny/HasAnyAPI#VersionInFamily functions. They return a view into the
+// registry's list of the family's schemas rather than a copy, since these
+// queries can run for every prim on a stage.
+using _SchemaInfoSpan = TfSpan<const UsdSchemaRegistry::SchemaInfo * const>;
+
 static
-const std::vector<const UsdSchemaRegistry::SchemaInfo *> &
+_SchemaInfoSpan
 _FindSchemaInfosInFamily(const TfToken &schemaFamily)
 {
     return UsdSchemaRegistry::FindSchemaInfosInFamily(schemaFamily);
 }
 
 static 
-std::vector<const UsdSchemaRegistry::SchemaInfo *>
+_SchemaInfoSpan
 _FindSchemaInfosInFamily(
     const TfToken &schemaFamily, 
     UsdSchemaVersion schemaVersion, 
     UsdSchemaRegistry::VersionPolicy versionPolicy)
 {
-    return UsdSchemaRegistry::FindSchemaInfosInFamily(
-        schemaFamily, schemaVersion, versionPolicy);
+    // The registry orders a family's schemas from highest version to lowest,
+    // so each version policy selects a contiguous range of them: the same
+    // range the filtered UsdSchemaRegistry::FindSchemaInfosInFamily overload
+    // copies into a new vector.
+    using SchemaInfoPtr = const UsdSchemaRegistry::SchemaInfo *;
+    const _SchemaInfoSpan schemas = 
+        UsdSchemaRegistry::FindSchemaInfosInFamily(schemaFamily);
+    const auto lowerBound = [&schemas, schemaVersion]() {
+        return std::lower_bound(schemas.begin(), schemas.end(), schemaVersion,
+            [](SchemaInfoPtr lhs, UsdSchemaVersion version) {
+                return lhs->version > version;
+            });
+    };
+    const auto upperBound = [&schemas, schemaVersion]() {
+        return std::upper_bound(schemas.begin(), schemas.end(), schemaVersion,
+            [](UsdSchemaVersion version, SchemaInfoPtr rhs) {
+                return version > rhs->version;
+            });
+    };
+
+    switch (versionPolicy) {
+    case UsdSchemaRegistry::VersionPolicy::All:
+        return schemas;
+    case UsdSchemaRegistry::VersionPolicy::GreaterThan:
+        return _SchemaInfoSpan(schemas.begin(), lowerBound());
+    case UsdSchemaRegistry::VersionPolicy::GreaterThanOrEqual:
+        return _SchemaInfoSpan(schemas.begin(), upperBound());
+    case UsdSchemaRegistry::VersionPolicy::LessThan:
+        return _SchemaInfoSpan(upperBound(), schemas.end());
+    case UsdSchemaRegistry::VersionPolicy::LessThanOrEqual:
+        return _SchemaInfoSpan(lowerBound(), schemas.end());
+    }
+    return {};
 }
 
 static 
-std::vector<const UsdSchemaRegistry::SchemaInfo *>
+_SchemaInfoSpan
 _FindSchemaInfosInFamily(
     const TfType& schemaType,
     UsdSchemaRegistry::VersionPolicy versionPolicy)
@@ -145,7 +181,7 @@ _FindSchemaInfosInFamily(
 }
 
 static 
-std::vector<const UsdSchemaRegistry::SchemaInfo *>
+_SchemaInfoSpan
 _FindSchemaInfosInFamily(
     const TfToken& schemaIdentifier,
     UsdSchemaRegistry::VersionPolicy versionPolicy)
@@ -281,11 +317,21 @@ _IsSchemaInstanceInAppliedSchemas(
         return false;
     }
 
-    // We're looking for exact match of "<schemaIdentifier>:<instanceName>"
-    const TfToken apiSchemaName(
-        SdfPath::JoinIdentifier(schemaInfo.identifier, instanceName));
-    return std::find(appliedSchemas.begin(), appliedSchemas.end(), 
-        apiSchemaName) != appliedSchemas.end();
+    // We're looking for exact match of "<schemaIdentifier>:<instanceName>".
+    // Compare the applied schema names in place rather than building that
+    // name, since interning it as a token would allocate and lock the token
+    // registry on every call.
+    static const char delim = UsdObject::GetNamespaceDelimiter();
+    const std::string &identifier = schemaInfo.identifier.GetString();
+    const std::string &instance = instanceName.GetString();
+    return std::any_of(appliedSchemas.begin(), appliedSchemas.end(),
+        [&](const TfToken &appliedSchema) {
+            const std::string &name = appliedSchema.GetString();
+            return name.size() == identifier.size() + 1 + instance.size() &&
+                name[identifier.size()] == delim &&
+                TfStringStartsWith(name, identifier) &&
+                TfStringEndsWith(name, instance);
+        });
 }
 
 bool 
@@ -295,7 +341,7 @@ UsdPrim::_HasAPI(const UsdSchemaRegistry::SchemaInfo *schemaInfo) const
         return false;
     }
 
-    const TfTokenVector appliedSchemas = GetAppliedSchemas();
+    const TfTokenVector &appliedSchemas = GetAppliedSchemas();
     if (appliedSchemas.empty()) {
         return false;
     }
@@ -317,7 +363,7 @@ UsdPrim::_HasAPIInstance(
         return false;
     }
 
-    const TfTokenVector appliedSchemas = GetAppliedSchemas();
+    const TfTokenVector &appliedSchemas = GetAppliedSchemas();
     if (appliedSchemas.empty()) {
         return false;
     }
@@ -381,7 +427,7 @@ const UsdSchemaRegistry::SchemaInfo *
 _GetFirstSchemaInFamilyPrimHasAPI(
     const UsdPrim &prim, const FindInFamilyArgs &... findInFamilyArgs) 
 {
-    const TfTokenVector appliedSchemas = prim.GetAppliedSchemas();
+    const TfTokenVector &appliedSchemas = prim.GetAppliedSchemas();
     if (appliedSchemas.empty()) {
         return nullptr;
     }
@@ -412,7 +458,7 @@ _GetFirstSchemaInFamilyPrimHasAPIInstance(
         return nullptr;
     }
 
-    const TfTokenVector appliedSchemas = prim.GetAppliedSchemas();
+    const TfTokenVector &appliedSchemas = prim.GetAppliedSchemas();
     if (appliedSchemas.empty()) {
         return nullptr;
     }
@@ -617,34 +663,47 @@ _ValidateIsMultipleApplyAPI(
     return true;
 }
 
-// Determines whether the given prim type can have the given API schema applied 
-// to it based on a list of types the API "can only be applied to". If the 
-// list is empty, this always returns true, otherwise the prim type must be in 
-// the list or derived from a type in the list.
+// Determines whether the given prim is a valid target for applying the given
+// API schema, per the API's "can only be applied to" list. The list may name
+// typed schemas and / or applied API schemas and means "any of": valid if the
+// prim's type is (or derives from) a listed typed schema, or the prim has a
+// listed API schema applied. An empty list allows any prim.
 static bool 
-_IsPrimTypeValidApplyToTarget(const TfType &primType, 
-                              const TfToken &apiSchemaTypeName,
-                              const TfToken &instanceName,
-                              std::string *whyNot)
+_IsPrimValidApplyToTarget(
+    const UsdPrim &prim, 
+    const TfToken &apiSchemaTypeName,
+    const TfToken &instanceName,
+    std::string *whyNot)
 {
-    // Get the list of prim types this API "can only apply to" if any.
-    const TfTokenVector &canOnlyApplyToTypes =
+    // Get the list of prim types and API Schemas this API "can only apply to" 
+    // if any.
+    const TfTokenVector &canOnlyApplyToNames =
         UsdSchemaRegistry::GetAPISchemaCanOnlyApplyToTypeNames(
             apiSchemaTypeName, instanceName);
 
     // If no "can only apply to" types are found, the schema can be 
     // applied to any prim type (including empty or invalid prims types)
-    if (canOnlyApplyToTypes.empty()) {
+    if (canOnlyApplyToNames.empty()) {
         return true;
     }
 
-    // If the prim type or any of its ancestor types are in the list, then it's
-    // valid!
-    if (!primType.IsUnknown()) {
-        for (const TfToken &allowedPrimTypeName : canOnlyApplyToTypes) {
+    const TfType primType = prim.GetPrimTypeInfo().GetSchemaType();
+    for (const TfToken &allowedName : canOnlyApplyToNames) {
+        // We can have API Schemas applied on a type-less prim, so no check for
+        // unknown prim type here. But we must check for typed schema check, 
+        // in the else branch below.
+        const std::pair<TfToken, TfToken> typeAndInstance =
+            UsdSchemaRegistry::GetTypeNameAndInstance(allowedName);
+        if (UsdSchemaRegistry::IsAppliedAPISchema(typeAndInstance.first)) {
+            const bool hasAPI = typeAndInstance.second.IsEmpty() ?
+                prim.HasAPI(typeAndInstance.first) :
+                prim.HasAPI(typeAndInstance.first, typeAndInstance.second);
+            if (hasAPI) {
+                return true;
+            }
+        } else if (!primType.IsUnknown()) {
             const TfType allowedPrimType = 
-                UsdSchemaRegistry::GetTypeFromSchemaTypeName(
-                    allowedPrimTypeName);
+                UsdSchemaRegistry::GetTypeFromSchemaTypeName(allowedName);
             if (primType.IsA(allowedPrimType)) {
                 return true;
             }
@@ -654,11 +713,11 @@ _IsPrimTypeValidApplyToTarget(const TfType &primType,
     // Otherwise, it wasn't in the list and can't be applied to.
     if (whyNot) {
         *whyNot = TfStringPrintf(
-            "API schema '%s' can only be applied to prims of the following "
-            "types: %s.", 
+            "API schema '%s' can only be applied to prims that are of "
+            "following type, or have following API schema applied: %s.", 
             SdfPath::JoinIdentifier(apiSchemaTypeName, instanceName).c_str(), 
-            TfStringJoin(canOnlyApplyToTypes.begin(),
-                         canOnlyApplyToTypes.end(), ", ").c_str());
+            TfStringJoin(canOnlyApplyToNames.begin(),
+                         canOnlyApplyToNames.end(), ", ").c_str());
     }
     return false;
 }
@@ -680,10 +739,10 @@ UsdPrim::_CanApplySingleApplyAPI(
         return false;
     }
 
-    // Return whether this prim's type is a valid target for applying the given
+    // Return whether this prim is a valid target for applying the given
     // API schema.
-    return _IsPrimTypeValidApplyToTarget(
-        GetPrimTypeInfo().GetSchemaType(), 
+    return _IsPrimValidApplyToTarget(
+        *this,
         schemaInfo.identifier,
         /*instanceName=*/ TfToken(),
         whyNot);
@@ -729,10 +788,10 @@ UsdPrim::_CanApplyMultipleApplyAPI(
         return false;
     }
 
-    // Return whether this prim's type is a valid target for applying the given
+    // Return whether this prim is a valid target for applying the given
     // API schema and instance name.
-    return _IsPrimTypeValidApplyToTarget(
-        GetPrimTypeInfo().GetSchemaType(), 
+    return _IsPrimValidApplyToTarget(
+        *this,
         schemaInfo.identifier,
         instanceName,
         whyNot);

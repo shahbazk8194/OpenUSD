@@ -99,6 +99,11 @@ public:
     void DestroyBprim(HdBprim *bPrim) override;
 
     HDST_API
+    void BeginExecute() override;
+    HDST_API
+    void EndExecute() override;
+
+    HDST_API
     void CommitResources(HdChangeTracker *tracker) override;
 
     HDST_API
@@ -152,8 +157,14 @@ public:
     static
     const HdRenderDelegateInfo &GetRenderDelegateInfo();
 
+    // Static version of GetRenderSettingDescriptors for
+    // the renderer plugin.
     HDST_API
-    static bool IsEnabledNativeSphereRenderingSupport();
+    static
+    const HdRenderSettingDescriptorList &GetRenderSettingDescriptorsForPlugin();
+
+    HDST_API
+    static bool IsEnabledNativeImplicitsRenderingSupport();
     
 private:
     void _ApplyTextureSettings();
@@ -167,8 +178,6 @@ private:
 
     // Resource registry used in this render delegate
     HdStResourceRegistrySharedPtr _resourceRegistry;
-
-    HdRenderSettingDescriptorList _settingDescriptors;
 
     Hgi* _hgi;
 

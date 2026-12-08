@@ -44,9 +44,9 @@ PXR_NAMESPACE_OPEN_SCOPE
     (depthMinOffset) \
     (depthNormalizingFactor) \
     (depthCameraSpaceOffset) \
-    (lumaGain) \
-    (lumaGamma) \
-    (lumaLift) \
+    (lumaSlope) \
+    (lumaOffset) \
+    (lumaPower) \
     (plateVisibility) \
     (all) \
     (solo) \
@@ -118,13 +118,13 @@ public:
     HdFloatDataSourceHandle GetDepthCameraSpaceOffset() const;
 
     HD_API
-    HdVec3fDataSourceHandle GetLumaGain() const;
+    HdVec3fDataSourceHandle GetLumaSlope() const;
 
     HD_API
-    HdVec3fDataSourceHandle GetLumaGamma() const;
+    HdVec3fDataSourceHandle GetLumaOffset() const;
 
     HD_API
-    HdVec3fDataSourceHandle GetLumaLift() const;
+    HdVec3fDataSourceHandle GetLumaPower() const;
 
     HD_API
     HdTokenDataSourceHandle GetPlateVisibility() const; 
@@ -139,73 +139,6 @@ public:
     HD_API
     static const TfToken &GetSchemaToken();
 
-    /// Returns an HdDataSourceLocator (relative to the prim-level data source)
-    /// where the container representing this schema is found by default.
-    HD_API
-    static const HdDataSourceLocator &GetDefaultLocator();
-
-    /// @}
-
-    /// \name Data source locators for members
-    ///
-    /// The following methods return an HdDataSourceLocator (relative to the
-    /// prim-level data source) where the data source for a member can be found.
-    ///
-    /// This is often useful for checking intersection against the
-    /// HdDataSourceLocatorSet sent with HdDataSourceObserver::PrimsDirtied.
-    /// @{
-
-    /// Prim-level relative data source locator to locate scaleTweak.
-    HD_API
-    static const HdDataSourceLocator &GetScaleTweakLocator();
-
-    /// Prim-level relative data source locator to locate rotateXYZTweak.
-    HD_API
-    static const HdDataSourceLocator &GetRotateXYZTweakLocator();
-
-    /// Prim-level relative data source locator to locate translateTweak.
-    HD_API
-    static const HdDataSourceLocator &GetTranslateTweakLocator();
-
-    /// Prim-level relative data source locator to locate image.
-    HD_API
-    static const HdDataSourceLocator &GetImageLocator();
-
-    /// Prim-level relative data source locator to locate alphaImage.
-    HD_API
-    static const HdDataSourceLocator &GetAlphaImageLocator();
-
-    /// Prim-level relative data source locator to locate depthImage.
-    HD_API
-    static const HdDataSourceLocator &GetDepthImageLocator();
-
-    /// Prim-level relative data source locator to locate depthMinOffset.
-    HD_API
-    static const HdDataSourceLocator &GetDepthMinOffsetLocator();
-
-    /// Prim-level relative data source locator to locate depthNormalizingFactor.
-    HD_API
-    static const HdDataSourceLocator &GetDepthNormalizingFactorLocator();
-
-    /// Prim-level relative data source locator to locate depthCameraSpaceOffset.
-    HD_API
-    static const HdDataSourceLocator &GetDepthCameraSpaceOffsetLocator();
-
-    /// Prim-level relative data source locator to locate lumaGain.
-    HD_API
-    static const HdDataSourceLocator &GetLumaGainLocator();
-
-    /// Prim-level relative data source locator to locate lumaGamma.
-    HD_API
-    static const HdDataSourceLocator &GetLumaGammaLocator();
-
-    /// Prim-level relative data source locator to locate lumaLift.
-    HD_API
-    static const HdDataSourceLocator &GetLumaLiftLocator();
-
-    /// Prim-level relative data source locator to locate plateVisibility.
-    HD_API
-    static const HdDataSourceLocator &GetPlateVisibilityLocator();
     /// @} 
 
     /// \name Schema construction
@@ -230,9 +163,9 @@ public:
         const HdFloatDataSourceHandle &depthMinOffset,
         const HdFloatDataSourceHandle &depthNormalizingFactor,
         const HdFloatDataSourceHandle &depthCameraSpaceOffset,
-        const HdVec3fDataSourceHandle &lumaGain,
-        const HdVec3fDataSourceHandle &lumaGamma,
-        const HdVec3fDataSourceHandle &lumaLift,
+        const HdVec3fDataSourceHandle &lumaSlope,
+        const HdVec3fDataSourceHandle &lumaOffset,
+        const HdVec3fDataSourceHandle &lumaPower,
         const HdTokenDataSourceHandle &plateVisibility
     );
 
@@ -273,14 +206,14 @@ public:
         Builder &SetDepthCameraSpaceOffset(
             const HdFloatDataSourceHandle &depthCameraSpaceOffset);
         HD_API
-        Builder &SetLumaGain(
-            const HdVec3fDataSourceHandle &lumaGain);
+        Builder &SetLumaSlope(
+            const HdVec3fDataSourceHandle &lumaSlope);
         HD_API
-        Builder &SetLumaGamma(
-            const HdVec3fDataSourceHandle &lumaGamma);
+        Builder &SetLumaOffset(
+            const HdVec3fDataSourceHandle &lumaOffset);
         HD_API
-        Builder &SetLumaLift(
-            const HdVec3fDataSourceHandle &lumaLift);
+        Builder &SetLumaPower(
+            const HdVec3fDataSourceHandle &lumaPower);
         HD_API
         Builder &SetPlateVisibility(
             const HdTokenDataSourceHandle &plateVisibility);
@@ -299,9 +232,9 @@ public:
         HdFloatDataSourceHandle _depthMinOffset;
         HdFloatDataSourceHandle _depthNormalizingFactor;
         HdFloatDataSourceHandle _depthCameraSpaceOffset;
-        HdVec3fDataSourceHandle _lumaGain;
-        HdVec3fDataSourceHandle _lumaGamma;
-        HdVec3fDataSourceHandle _lumaLift;
+        HdVec3fDataSourceHandle _lumaSlope;
+        HdVec3fDataSourceHandle _lumaOffset;
+        HdVec3fDataSourceHandle _lumaPower;
         HdTokenDataSourceHandle _plateVisibility;
 
     };

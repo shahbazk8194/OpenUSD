@@ -88,7 +88,11 @@
             ('topology', 'HdMeshTopologySchema', {}),
             ('subdivisionScheme', T_TOKEN, {}),
             ('subdivisionTags', 'HdSubdivisionTagsSchema', {}),
-            ('doubleSided', T_BOOL, {}),
+            ('doubleSided', T_BOOL, dict(
+                DOC = '''
+                    Deprecated. Use the prim-level surface schema instead.
+                    ''',
+            )),
         ],
 
         ADD_DEFAULT_LOCATOR = True,
@@ -102,6 +106,7 @@
         SCHEMA_TOKEN = 'topology',
         SCHEMA_INCLUDES = ['{{LIBRARY_PATH}}/subdivisionTagsSchema'],
         MEMBERS = [
+            ('ALL_MEMBERS', '', dict(ADD_LOCATOR = True)),
             ('faceVertexCounts', T_INTARRAY, {}),
             ('faceVertexIndices', T_INTARRAY, {}),
             ('holeIndices', T_INTARRAY, {}),
@@ -127,7 +132,11 @@
         MEMBERS = [
             ('ALL_MEMBERS', '', dict(ADD_LOCATOR = True)),
             ('topology', 'HdTetMeshTopologySchema', {}),
-            ('doubleSided', T_BOOL, {}),
+            ('doubleSided', T_BOOL, dict(
+                DOC = '''
+                    Deprecated. Use the prim-level surface schema instead.
+                    ''',
+            )),
         ],
 
         ADD_DEFAULT_LOCATOR = True,
@@ -172,7 +181,11 @@
             ('vRange', T_VEC2D, {}),
             ('trimCurve', 'HdNurbsPatchTrimCurveSchema', {}),
             ('orientation', T_TOKEN, {}),
-            ('doubleSided', T_BOOL, {}),
+            ('doubleSided', T_BOOL, dict(
+                DOC = '''
+                    Deprecated. Use the prim-level surface schema instead.
+                    ''',
+            )),
         ],
         
         ADD_DEFAULT_LOCATOR = True,
@@ -380,6 +393,18 @@
             ('min', T_VEC3D, {}),
             ('max', T_VEC3D, {}),
             
+        ],
+        ADD_DEFAULT_LOCATOR = True,
+    ),
+
+    #--------------------------------------------------------------------------
+    # surface
+    dict(
+        SCHEMA_NAME = 'Surface',
+        SCHEMA_TOKEN = 'surface',
+        MEMBERS = [
+            ('ALL_MEMBERS', '', dict(ADD_LOCATOR = True)),
+            ('doubleSided', T_BOOL, {}),
         ],
         ADD_DEFAULT_LOCATOR = True,
     ),
@@ -1086,6 +1111,41 @@
                       times and is expected to span the union of the shutter
                       intervals of cameras used in generating the render
                       artifacts.''')),
+            ('useForLegacyRenderDelegateSettings', T_BOOL,
+             dict(DOC = '''
+                A temporary field to transition to in-band render settings.
+
+                This field will not exist in a pure Hydra 2.0 world since
+                render settings are always communicated in-band through the
+                scene index. It mitigates the risk for HdRenderDelegate's
+                implementing both in-band render settings and the legacy
+                HdRenderDelegate::SetRenderSettings and those implementations
+                interact in complicated ways. That is, applications can use,
+                for example, an env var to switch between the new mechanism
+                and direct calls to HdRenderDelegate::SetRenderSettings to
+                revert to the old behavior while we address fall-out.
+
+                This field changes the emulation layer
+                HdRenderDelegateAdapterRenderer, to
+                set the legacy render settings on the legacy render delegate
+                using HdRenderDelegate::SetRenderSetting with the values
+                provided by this schema.''')),
+        ],
+    ),
+
+    #--------------------------------------------------------------------------
+    # renderSettingDescriptor
+    dict(
+        SCHEMA_NAME = 'RenderSettingDescriptor',
+        SCHEMA_TOKEN = 'renderSettingDescriptor',
+        DOC = '''Describes render setting advertised by a renderer through
+                 HdRendererPlugin::GetSceneIndexCreateArgs, see
+                 HdSceneIndexCreateArgsSchema::GetRenderSettings.''',
+        MEMBERS = [
+            ('name', T_STRING,
+             dict(DOC = '''Human-readable name of the render setting, suitable
+                           for display in a UI.''')),
+            ('defaultValue', T_SAMPLED, {})
         ],
     ),
 
@@ -1256,9 +1316,7 @@
                  be found at usdGeom/backPlateAPI.h''',
         SCHEMA_INCLUDES = [
             '{{LIBRARY_PATH}}/schemaTypeDefs'],
-        ADD_DEFAULT_LOCATOR = True,
         MEMBERS = [
-            ('ALL_MEMBERS', '', dict(ADD_LOCATOR = True)),
             ('scaleTweak', T_VEC2F, {}),
             ('rotateXYZTweak', T_VEC3F, {}),
             ('translateTweak', T_VEC3F, {}),
@@ -1268,9 +1326,9 @@
             ('depthMinOffset', T_FLOAT, {}),
             ('depthNormalizingFactor', T_FLOAT, {}),
             ('depthCameraSpaceOffset', T_FLOAT, {}),
-            ('lumaGain', T_VEC3F, {}),
-            ('lumaGamma', T_VEC3F, {}),
-            ('lumaLift', T_VEC3F, {}),
+            ('lumaSlope', T_VEC3F, {}),
+            ('lumaOffset', T_VEC3F, {}),
+            ('lumaPower', T_VEC3F, {}),
             ('plateVisibility', T_TOKEN, {}),
         ],
         STATIC_TOKEN_DATASOURCE_BUILDERS = [ # optional for shared token ds's
@@ -1498,7 +1556,11 @@
         SCHEMA_TOKEN = 'plane',
         ADD_DEFAULT_LOCATOR = True,
         MEMBERS = [
-            ('doubleSided', T_BOOL, {}),
+            ('doubleSided', T_BOOL, dict(
+                DOC = '''
+                    Deprecated. Use the prim-level surface schema instead.
+                    ''',
+            )),
             ('axis', T_TOKEN, {}),
             ('length', T_DOUBLE, {}),
             ('width', T_DOUBLE, {}),
@@ -1524,16 +1586,54 @@
     ),
 
     #--------------------------------------------------------------------------
+    # primId
+    dict(
+        SCHEMA_NAME = 'PrimId',
+        SCHEMA_TOKEN = 'primId',
+        DOC = '''Unique id assigned to all imageable prims. Inverse map is in
+                 SceneGlobals.
+                 For example, these can be assigned by the HdsiPrimIdSceneIndex
+                 and used for an Id buffer for picking.''',
+        ADD_DEFAULT_LOCATOR = True,
+        MEMBERS = [
+            ('primId', 'HdPrimIdDataSource', {}),
+        ],
+    ),
+
+    #--------------------------------------------------------------------------
     # selection
     dict(
         SCHEMA_NAME = 'Selection',
         SCHEMA_INCLUDES = ['{{LIBRARY_PATH}}/schemaTypeDefs'],
         MEMBERS = [
-            ('fullySelected', T_BOOL, {}),
+            ('fullySelected', T_BOOL,
+             dict(DOC = '''
+                The (entire) prim is selected rather than just some of its
+                faces, for example. A future version of this schema will include
+                additional data sources to indicate that some faces, edges,
+                vertices of the prim are selected.''')),
+            ('includeNamespaceDescendants', T_BOOL,
+             dict(DOC = '''
+                If true, namespace descendants of this prim are also considered
+                to be selected. If a namespace descendant is an instance (that
+                is a prim with
+                HdInstanceSchema::GetFromParent(dataSource).IsValid()), the
+                client resolving the selection needs to select the respective
+                instance index for the respective prototype and continue
+                namespace traversal from the respective prototype.
+                Vice versa, if a namespace descendant is a prototype root
+                (that is its instancedBy:prototypeRoots data source contains
+                it), it should only be considered selected if the corresponding
+                instancer has no instance locations. Similarly, if a namespace
+                descendant is an instancer, traversal should either continue
+                with its prototypes or stop if the instancer has instance
+                locations.''')),
             ('nestedInstanceIndices', 'HdInstanceIndicesVectorSchema',
              dict(DOC = '''
-                Starting with the outer most, list for each nesting
-                level of instancing what instances are selected.''')),
+                Present if this prim has an instanced by schema pointing
+                to an instancer. Indicates what instances of this prim
+                are selected. For nested instancing, the vector starts with
+                the outer most instancer.''')),
         ],
     ),
 
@@ -1578,6 +1678,8 @@
             ('timeCodesPerSecond', T_DOUBLE, {}),
             ('currentFrame', T_DOUBLE, {}),
             ('sceneStateId', T_INT, {}),
+            ('primIdToPath', 'HdPathVectorSchema',
+             dict(DOC = '''Maps id's from PrimId schema to prim paths.''')),
         ],
     ),
 
@@ -1655,6 +1757,7 @@
         render contexts such as glslflx which is understood by Storm but not Prman,
         for example.
         ''',
+        SCHEMA_INCLUDES = ['{{LIBRARY_PATH}}/schemaTypeDefs'],
         MEMBERS = [
             ('motionBlurSupport', T_BOOL,
              dict(DOC = '''Does consumer (most likely HdRenderer) of scene indices need
@@ -1672,6 +1775,12 @@
                            false: the UsdImagingDelegate is querying an emulation
                            render delegate for information to resolve, for example,
                            the material render contexts correctly.''')),
+            ('renderSettingDescriptors', 'HdRenderSettingDescriptorContainerSchema',
+             dict(DOC = '''Render settings advertised by rendererer.''')),
+            ('excludedPurposesHint', T_TOKENARRAY,
+             dict(DOC = '''Hint listing prim purposes (e.g. render, proxy, guide) that
+             are typically excluded (i.e. not consumed or rendered) by the
+             renderer. See UsdGeomImageable and HdPurposeSchema for more information.'''))
         ],
     ),
 
@@ -1696,5 +1805,17 @@
         ],
     ),
 
+    #--------------------------------------------------------------------------
+    # particleField
+    dict(
+        SCHEMA_NAME = 'ParticleField',
+        SCHEMA_TOKEN = 'particleField',
+        DOC = '''Schema for representing configuration information about
+                 particleField prims.''',
+        ADD_DEFAULT_LOCATOR = True,
+        MEMBERS = [
+            ('kernelType', T_TOKEN, {}),
+        ],
+    ),
     
 ]

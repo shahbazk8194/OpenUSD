@@ -166,7 +166,8 @@ _GetBuiltinInputKeyword(HgiShaderFunctionParamDesc const &param,
        {HgiShaderKeywordTokens->hdPrimitiveID, "primitive_id"},
        {HgiShaderKeywordTokens->hdFrontFacing, "front_facing"},
        {HgiShaderKeywordTokens->hdPosition, "position"},
-       {HgiShaderKeywordTokens->hdBaryCoordNoPersp, "barycentric_coord"},
+       {HgiShaderKeywordTokens->hdBaryCoord, "barycentric_coord"},
+       {HgiShaderKeywordTokens->hdBaryCoordNoPersp, "barycentric_coord, center_no_perspective"},
        {HgiShaderKeywordTokens->hdFragCoord, "position"},
        {HgiShaderKeywordTokens->hdPointCoord, "point_coord"},
        {HgiShaderKeywordTokens->hdSampleMaskIn, "sample_mask"},
@@ -194,6 +195,9 @@ _GetBuiltinOutputKeyword(HgiShaderFunctionParamDesc const &param,
     // Map from descriptor to Metal
     const static std::unordered_map<std::string, std::string> roleIndexM {
        {HgiShaderKeywordTokens->hdSampleMask, "sample_mask"},
+       {HgiShaderKeywordTokens->hdDepthAny, "depth(any)"},
+       {HgiShaderKeywordTokens->hdDepthGreater, "depth(greater)"},
+       {HgiShaderKeywordTokens->hdDepthLess, "depth(less)"}
     };
 
     //check if has a role
@@ -328,6 +332,13 @@ _GetDeclarationDefinitions()
         "    } return expected; }\n"
         "#define ATOMIC_COMP_SWAP(a, expected, desired)"
         " atomicCompSwap(&a, expected, desired)\n"
+
+        // Control flow attributes
+        "#define HGI_COMPILER_ATTR_UNROLL _Pragma(\"clang loop unroll(full)\")\n"
+        "#define HGI_COMPILER_ATTR_DONT_UNROLL _Pragma(\"clang loop unroll(disable)\")\n"
+        // MSL does not have control flow attributes for branches
+        "#define HGI_COMPILER_ATTR_FLATTEN\n"
+        "#define HGI_COMPILER_ATTR_DONT_FLATTEN\n"
         "\n";
 }
 
@@ -490,6 +501,7 @@ _ComputeHeader(id<MTLDevice> device, HgiShaderStage stage)
               "#define noperspective /*center_no_perspective MTL_FIXME*/\n"
               "#define dFdx    dfdx\n"
               "#define dFdy    dfdy\n"
+              "#define inversesqrt rsqrt\n"
 
               "#define lessThan(a, b) ((a) < (b))\n"
               "#define lessThanEqual(a, b) ((a) <= (b))\n"

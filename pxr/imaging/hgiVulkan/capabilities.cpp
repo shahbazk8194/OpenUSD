@@ -147,7 +147,8 @@ _SupportsHostAccessibleDeviceMemory(
 HgiVulkanCapabilities::HgiVulkanCapabilities(HgiVulkanDevice* device)
     : supportsTimeStamps(false),
     supportsNativeInterop(false),
-    supportsHostImageCopy(false)
+    supportsHostImageCopy(false),
+    supportsNativeWindow(false)
 {
     VkPhysicalDevice physicalDevice = device->GetVulkanPhysicalDevice();
 
@@ -353,6 +354,8 @@ HgiVulkanCapabilities::HgiVulkanCapabilities(HgiVulkanDevice* device)
     }
 
     _maxClipDistances = vkDeviceProperties2.properties.limits.maxClipDistances;
+    _maxSamplersPerShaderStage =
+        vkDeviceProperties2.properties.limits.maxPerStageDescriptorSamplers;
     _maxUniformBlockSize =
         vkDeviceProperties2.properties.limits.maxUniformBufferRange;
     _maxShaderStorageBlockSize =
@@ -396,6 +399,9 @@ HgiVulkanCapabilities::HgiVulkanCapabilities(HgiVulkanDevice* device)
      _SetFlag(HgiDeviceCapabilitiesBitsMultiDrawIndirect,
         multiDrawIndirectEnabled);
     _SetFlag(HgiDeviceCapabilitiesForceEarlyFragmentTest, true);
+    // Shader functions (shaderc) and pipelines may be created concurrently;
+    // see HgiVulkan::CreateShaderFunction et al.
+    _SetFlag(HgiDeviceCapabilitiesBitsConcurrentShaderCreation, true);
 }
 
 HgiVulkanCapabilities::~HgiVulkanCapabilities() = default;

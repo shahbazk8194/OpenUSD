@@ -7,6 +7,7 @@
 #include "pxr/imaging/hd/tokens.h"
 
 #include "pxr/base/tf/token.h"
+#include "pxr/base/trace/trace.h"
 
 #include <algorithm>
 
@@ -59,8 +60,10 @@ TF_DEFINE_PUBLIC_TOKENS(HdAspectRatioConformPolicyTokens,
 
 TF_DEFINE_PUBLIC_TOKENS(HdResourceTypeTokens, HD_RESOURCE_TYPE_TOKENS);
 
-TF_DEFINE_PUBLIC_TOKENS(HdSceneIndexEmulationTokens, 
+TF_DEFINE_PUBLIC_TOKENS(HdSceneIndexEmulationTokens,
                         HD_SCENE_INDEX_EMULATION_TOKENS);
+
+TF_DEFINE_PUBLIC_TOKENS(HdSceneIndexTokens, HD_SCENE_INDEX_TOKENS);
 
 TF_DEFINE_PUBLIC_TOKENS(HdCollectionEmulationTokens, 
                         HD_COLLECTION_EMULATION_TOKENS);
@@ -71,10 +74,32 @@ TF_DEFINE_PUBLIC_TOKENS(HdSkinningSkelInputTokens,
 
 bool HdPrimTypeIsGprim(TfToken const& primType)
 {
-    return (primType == HdPrimTypeTokens->mesh ||
-            primType == HdPrimTypeTokens->basisCurves ||
-            primType == HdPrimTypeTokens->points ||
-            primType == HdPrimTypeTokens->volume);
+    // Performance optimzation.
+    if (primType.IsEmpty()) {
+        return false;
+    }
+    for (const TfToken &t : {
+            // Most frequent ones on top
+            HdPrimTypeTokens->mesh,
+            HdPrimTypeTokens->basisCurves,
+            HdPrimTypeTokens->points,
+            HdPrimTypeTokens->nurbsPatch,
+            HdPrimTypeTokens->nurbsCurves,
+            HdPrimTypeTokens->volume,
+            HdPrimTypeTokens->tetMesh,
+            HdPrimTypeTokens->plane,
+
+            HdPrimTypeTokens->capsule,
+            HdPrimTypeTokens->cone,
+            HdPrimTypeTokens->cube,
+            HdPrimTypeTokens->cylinder,
+            HdPrimTypeTokens->sphere }) {
+        if (primType == t) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 const TfTokenVector &HdLightPrimTypeTokens()

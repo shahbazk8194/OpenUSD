@@ -64,6 +64,7 @@ pxr_library(vdf
         traits.h
         typedVector.h
         vectorAccessor.h
+        vectorIterator.h
         weightedIterator.h
 
     PUBLIC_CLASSES
@@ -384,6 +385,27 @@ pxr_build_test(testVdfRequest
         testenv/testVdfRequest.cpp
 )
 
+pxr_build_test(testVdfSchedulerInterruption
+    LIBRARIES
+        tf
+        trace
+        vdf
+        work
+
+    CPPFILES
+        testenv/testVdfSchedulerInterruption.cpp
+)
+
+pxr_build_test(testVdfScheduling_Perf
+    LIBRARIES
+        tf
+        trace
+        vdf
+
+    CPPFILES
+        testenv/testVdfScheduling_Perf.cpp
+)
+
 pxr_build_test(testVdfSparseInputPathFinder
     LIBRARIES
         vdf
@@ -600,6 +622,19 @@ pxr_register_test(testVdfExecutionStats
 
 pxr_register_test(testVdfRequest
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testVdfRequest"
+    EXPECTED_RETURN_CODE 0
+)
+
+# This performance tests times out in some debug builds.
+if (NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+pxr_register_test(testVdfSchedulerInterruption_Perf
+    COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testVdfSchedulerInterruption --numNodes 10000"
+    EXPECTED_RETURN_CODE 0
+)
+endif()
+
+pxr_register_test(testVdfScheduling_Perf
+    COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testVdfScheduling_Perf"
     EXPECTED_RETURN_CODE 0
 )
 

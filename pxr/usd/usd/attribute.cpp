@@ -279,9 +279,6 @@ UsdAttribute::GetSpline() const
 bool
 UsdAttribute::SetSpline(const TsSpline &spline) const
 {
-    static const TfType doubleType = TfType::Find<double>();
-    static const TfType timecodeType = TfType::Find<GfTimeCode>();
-
     // Find the attribute's value type.
     const TfType attrType = _GetStage()->_GetAttributeValueType(*this);
     if (!attrType) {
@@ -289,7 +286,6 @@ UsdAttribute::SetSpline(const TsSpline &spline) const
                         "value type", GetPath().GetText());
         return false;
     }
-    const bool attrIsTimeValued = (attrType == timecodeType);
 
     // Verify splines are supported for this value type.
     if (!TsSpline::IsSupportedValueType(attrType)) {
@@ -300,33 +296,26 @@ UsdAttribute::SetSpline(const TsSpline &spline) const
     }
 
     // Verify a spline of the correct value type has been provided.
-    // Note that the legacySplineTimeValued check can be removed once
-    // the deprecated TsSpline::SetTimeValued is removed.
-    const bool legacySplineTimeValued =
-        spline.GetValueType() == doubleType
-        && spline.IsTimeValued()
-        && attrIsTimeValued;
-    const TfType expectedSplineValueType =
-        (legacySplineTimeValued ? doubleType : attrType);
-    if (spline.GetValueType() != expectedSplineValueType) {
-        TF_CODING_ERROR("Can't set spline of type '%s' on <%s>, "
-                        "which requires splines of type '%s'",
-                        spline.GetValueType().GetTypeName().c_str(),
-                        GetPath().GetText(),
-                        expectedSplineValueType.GetTypeName().c_str());
-        return false;
-    }
+    if (spline.GetValueType() != attrType) {
+        if (!spline.CanSetValueType(attrType)) {
+            TF_CODING_ERROR("Can't set spline of type '%s' on <%s>, "
+                            "which requires splines of type '%s'",
+                            spline.GetValueType().GetTypeName().c_str(),
+                            GetPath().GetText(),
+                            attrType.GetTypeName().c_str());
+            return false;
+        }
 
-    // Verify we don't have a mismatch in time-valued-ness.
-    if (attrIsTimeValued && !spline.IsTimeValued()) {
-        TF_CODING_ERROR("Can't set non-time-valued spline on <%s>, "
-                        "which is time-valued", GetPath().GetText());
-        return false;
-    }
-    if (!attrIsTimeValued && spline.IsTimeValued()) {
-        TF_CODING_ERROR("Can't non-time-valued spline on <%s>, "
-                        "which is not time-valued", GetPath().GetText());
-        return false;
+        // Copy the spline (it has no knots or we wouldn't be here) and set its
+        // valueType.
+        TsSpline retypedSpline(spline);
+        retypedSpline.SetValueType(attrType);
+    
+        return _GetStage()->_SetMetadata(
+            *this,                 // write a field in our attribute spec
+            SdfFieldKeys->Spline,  // write the Spline field
+            TfToken(),             // not a dict field, so no dict key
+            retypedSpline);        // write this value
     }
     
     return _GetStage()->_SetMetadata(

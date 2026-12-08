@@ -63,7 +63,8 @@ class SdfAssetPath;
 /// So to set an attribute to the value "rightHanded", use UsdLuxTokens->rightHanded
 /// as the value.
 ///
-class UsdLuxLightFilter : public UsdGeomXformable
+class USDLUX_API_TYPE UsdLuxLightFilter
+    : public UsdGeomXformable
 {
 public:
     /// Compile time constant representing what kind of schema this class is.
@@ -168,7 +169,7 @@ public:
     /// \see GetShaderId
     /// \see GetShaderIdAttrForRenderContext
     /// \see SdrRegistry::GetShaderNodeByIdentifier
-    /// \see SdrRegistry::GetShaderNodeByIdentifierAndType
+    /// \see SdrRegistry::GetShaderNodeByIdentifierAndSystem
     /// 
     ///
     /// | ||

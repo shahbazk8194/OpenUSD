@@ -15,6 +15,7 @@
 #include "pxr/base/ts/typeHelpers.h"
 #include "pxr/base/vt/dictionary.h"
 #include "pxr/base/vt/value.h"
+#include "pxr/base/gf/duration.h"
 #include "pxr/base/gf/half.h"
 #include "pxr/base/gf/timeCode.h"
 #include "pxr/base/tf/diagnostic.h"
@@ -60,16 +61,6 @@ public:
     TS_API
     TsKnot(
         TfType valueType);
-
-    /// Creates a knot with a specified value type and curve type.
-    ///
-    /// \deprecated The use of curveType for knots is deprecated, knots
-    /// now work in splines of any curve type. This constructor will be
-    /// removed in a future release.
-    TS_API
-    TsKnot(
-        TfType valueType,
-        TsCurveType curveType);
 
     TS_API
     TsKnot(const TsKnot &other);
@@ -165,22 +156,6 @@ public:
 
     TS_API
     bool ClearPreValue();
-
-    /// @}
-    /// \name Curve type
-    ///
-    /// \deprecated Knots no longer need to have a curve type that matches
-    /// the curve type of the spline. \c SetCurveType and \c GetCurveType
-    /// no longer do anything useful and will be removed in a future
-    /// release.
-    ///
-    /// @{
-
-    TS_API
-    bool SetCurveType(TsCurveType curveType);
-
-    TS_API
-    TsCurveType GetCurveType() const;
 
     /// @}
     /// \name Pre-tangent
@@ -323,9 +298,21 @@ public:
         const std::string &keyPath,
         VtValue value);
 
+    /// \brief Get the custom data at `keyPath`.
+    ///
+    /// If `keyPath` is not part of the customData, return an empty VtValue.
     TS_API
     VtValue GetCustomDataByKey(
         const std::string &keyPath) const;
+
+    /// \overload
+    ///
+    /// If `keyPath` is not part of the customData, return false and do not
+    /// modify the VtValue pointed to by `value`.
+    TS_API
+    bool GetCustomDataByKey(
+        const std::string &keyPath,
+        VtValue* value) const;
 
     /// @}
     /// \name Continuity queries
@@ -417,15 +404,17 @@ std::ostream& operator<<(std::ostream& out, const TsKnot &knot);
 /// TsKnot knot2(TfType::Find<float>());
 /// TsKnot knot3(TfType::Find<GfHalf>());
 /// TsKnot knot4(TfType::Find<GfTimeCode>());
+/// TsKnot knot5(TfType::Find<GfDuration>());
 /// </pre>
 ///
 /// One may write:
 ///
 /// <pre>
-/// TsDoubleKnot knot1;
-/// TsFloatKnot knot2;
-/// TsHalfKnot knot3;
+/// TsDoubleKnot   knot1;
+/// TsFloatKnot    knot2;
+/// TsHalfKnot     knot3;
 /// TsTimeCodeKnot knot4;
+/// TsDurationKnot knot5;
 /// </pre>
 ///
 template <typename T,
@@ -451,6 +440,10 @@ using TsHalfKnot = TsTypedKnot<GfHalf>;
 /// \class TsTimeCodeKnot
 /// A knot-construction convenience.  See TsTypedKnot.
 using TsTimeCodeKnot = TsTypedKnot<GfTimeCode>;
+
+/// \class TsDurationKnot
+/// A knot-construction convenience.  See TsTypedKnot.
+using TsDurationKnot = TsTypedKnot<GfDuration>;
 
 // Make sure we have coverage for all allowed types.
 #define _MAKE_CLAUSE(unused, tuple)                                          \

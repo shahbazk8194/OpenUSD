@@ -289,6 +289,37 @@ HdStSetMaterialTag(HdRenderParam * const renderParam,
     HdStMarkMaterialTagsDirty(renderParam);
 }
 
+static
+TfToken
+_GetDisplayOpacityMaterialTag(HdSceneDelegate * const delegate)
+{
+    const TfToken mode =
+        delegate->GetRenderIndex().GetRenderDelegate()
+            ->GetRenderSetting<TfToken>(
+                HdStRenderSettingsTokens->defaultTransparencyMode,
+                HdStDefaultTransparencyModeTokens->screenDoor);
+
+    if (mode == HdStDefaultTransparencyModeTokens->oit) {
+        return HdStMaterialTagTokens->translucent;
+    }
+    if (mode == HdStDefaultTransparencyModeTokens->additive) {
+        return HdStMaterialTagTokens->additive;
+    }
+    return HdStMaterialTagTokens->masked;
+}
+
+static
+TfToken
+_ModifyTagForCustomDepth(const TfToken& materialTag,
+                         const bool hasCustomDepth)
+{
+    if (materialTag == HdStMaterialTagTokens->translucent && hasCustomDepth) {
+        return HdStMaterialTagTokens->translucentWithCustomDepth;
+    }
+
+    return materialTag;
+}
+
 // Opinion precedence:
 //   Display In Overlay >
 //     Show occluded selection >
@@ -301,7 +332,8 @@ _ComputeMaterialTag(HdSceneDelegate * const delegate,
                     SdfPath const & materialId,
                     const bool hasDisplayOpacityPrimvar,
                     const bool displayInOverlay,
-                    const bool occludedSelectionShowsThrough)
+                    const bool occludedSelectionShowsThrough,
+                    const bool hasCustomDepth = false)
 {
     if (displayInOverlay) {
         return HdStMaterialTagTokens->displayInOverlay;
@@ -316,11 +348,13 @@ _ComputeMaterialTag(HdSceneDelegate * const delegate,
             delegate->GetRenderIndex().GetSprim(
                 HdPrimTypeTokens->material, materialId));
     if (material && !material->IsUsingFallbackShader()) {
-        return material->GetMaterialTag();
+        return _ModifyTagForCustomDepth(material->GetMaterialTag(),
+                                        hasCustomDepth);
     }
 
     if (hasDisplayOpacityPrimvar) {
-        return HdStMaterialTagTokens->masked;
+        return _ModifyTagForCustomDepth(
+                    _GetDisplayOpacityMaterialTag(delegate), hasCustomDepth);
     }
 
     return HdMaterialTagTokens->defaultMaterialTag;
@@ -333,13 +367,14 @@ HdStSetMaterialTag(HdSceneDelegate * const delegate,
                    SdfPath const & materialId,
                    const bool hasDisplayOpacityPrimvar,
                    const bool displayInOverlay,
-                   const bool occludedSelectionShowsThrough)
+                   const bool occludedSelectionShowsThrough,
+                   const bool hasCustomDepth)
 {
     HdStSetMaterialTag(
         renderParam, drawItem,
         _ComputeMaterialTag(
             delegate, drawItem, materialId, hasDisplayOpacityPrimvar,
-            displayInOverlay, occludedSelectionShowsThrough));
+            displayInOverlay, occludedSelectionShowsThrough, hasCustomDepth));
 }
 
 HdSt_MaterialNetworkShaderSharedPtr
@@ -637,10 +672,10 @@ HdStUpdateDrawItemBAR(
                     "doesn't aggregate with the existing BAR (%p)\n",
                     id.GetText(), newRange.get(), curRange.get());
             
-            } else {
+            } else if (rebuildDispatchBuffer) {
                 TfDebug::Helper().Msg(
                     "%s: Marking all batches dirty since the new BAR (%p) "
-                    "doesn't aggregate with the existing BAR (%p)\n",
+                    "has different layout than the existing BAR (%p)\n",
                     id.GetText(), newRange.get(), curRange.get());
             }
         }

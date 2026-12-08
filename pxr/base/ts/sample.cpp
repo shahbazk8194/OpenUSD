@@ -84,21 +84,6 @@ void _SetKnotDataValues(
     if (segment.p1[0] != +inf) {
         data.nextInterp = segment.GetInterpMode();
     }
-    if (data.nextInterp == TsInterpCurve) {
-        switch (segment.interp)
-        {
-            case Ts_SegmentInterp::Hermite:
-                data.curveType = TsCurveTypeHermite;
-                break;
-            case Ts_SegmentInterp::Bezier:
-                data.curveType = TsCurveTypeBezier;
-                break;
-            default:
-                TF_VERIFY(false,
-                            "Unable to set knot data curve type from "
-                            "unknown segment curve type.");
-        }
-    }
 
     data.value = segment.p0[1];
 }
@@ -462,7 +447,8 @@ _BakeAndShiftPostExtrapLoop(
 Ts_SplineData*
 _BakeAndShiftExtrapLoopBoundary(
     const Ts_SplineData* const data,
-    const double boundaryOppositeTime,
+    const double firstTime,
+    const double lastTime,
     const GfInterval& interval,
     const bool isPre,
     TsExtrapolation* extrap)
@@ -539,14 +525,18 @@ _BakeAndShiftExtrapLoopBoundary(
                   : _BakeAndShiftPostExtrapLoop(data, interval, numSegments,
                                                 resultData);
     } else {
-        resultData = Ts_Bake(data, GfInterval::GetFullInterval(),
-                             /* includeExtrapLooops */ false);
+        // Bake the finite knot region
+        GfInterval boundedInterval(firstTime, lastTime, CLOSED, OPEN);
+        isPre ? boundedInterval.SetMax(interval.GetMax())
+              : boundedInterval.SetMin(interval.GetMin());
+        resultData = Ts_Bake(data, boundedInterval,
+                             /* includeExtrapLoops */ true);
+
+        extrap->loopBoundaryTime = loopBoundaryTime;
     }
 
     return resultData;
 }
-
-// _ReparameterizeExtrapLoop()
 
 } // anonymous namespace
 
@@ -709,7 +699,7 @@ Ts_SplineData* Ts_Bake(
     if (data->times.empty()) {
         // Nothing to bake, just reset the inner loop params. Baked data no
         // longer has inner loops.
-        bakedData->loopParams = TsLoopParams();
+        bakedData->loopParams = Ts_LoopParams();
         return bakedData;
     }
 
@@ -752,6 +742,16 @@ Ts_SplineData* Ts_Bake(
                   "when the current segment's end time is not +inf");
     }
 
+    // If we're already at the end of the iterator, the interval's max
+    // is before the first knot. We can finish the first knot and return.
+    if (it.AtEnd()) {
+        segment = *it;
+        _SetKnotDataValues(segment, d);
+        _FinalizeKnotData(d);
+        bakedData->SetKnotFromDouble(&d, VtDictionary());
+        return bakedData;
+    }
+
     while (!it.AtEnd()) {
         segment = *it;
         _SetKnotDataValues(segment, d);
@@ -786,7 +786,7 @@ Ts_SplineData* Ts_Bake(
     }
 
     // reset the inner loop params. Baked data no longer has inner loops.
-    bakedData->loopParams = TsLoopParams();
+    bakedData->loopParams = Ts_LoopParams();
 
     return bakedData;
 }
@@ -839,11 +839,13 @@ Ts_Truncate(
 
     Ts_SplineData* resultData = nullptr;
     if (minFinite && !maxFinite && postExtrap.IsLooping()) {
-        resultData = _BakeAndShiftExtrapLoopBoundary(data, firstTime, interval,
+        resultData = _BakeAndShiftExtrapLoopBoundary(data, firstTime, lastTime,
+                                                     interval,
                                                      /* isPre */ false,
                                                      &postExtrap);
     } else if (!minFinite && maxFinite && preExtrap.IsLooping()) {
-        resultData = _BakeAndShiftExtrapLoopBoundary(data, lastTime, interval,
+        resultData = _BakeAndShiftExtrapLoopBoundary(data, firstTime, lastTime,
+                                                     interval,
                                                      /* isPre */ true,
                                                      &preExtrap);
     } else {
@@ -880,7 +882,26 @@ Ts_Truncate(
         TF_VERIFY(false, "Ts_Truncate failed bake of input spline data");
         return nullptr;
     }
-    resultData->loopParams = TsLoopParams();
+    resultData->loopParams = Ts_LoopParams();
+
+    // Linear extrapolation computes its slope from its two adjacent knots.
+    // But depending on the truncation interval, baking may result in less
+    // than two knots. In these cases, compute the slope and swap the extrap
+    // mode to sloped
+    if (resultData->times.size() < 2) {
+        if (preExtrap.mode == TsExtrapLinear) {
+            preExtrap = TsExtrapolation(TsExtrapSloped);
+            preExtrap.slope = Ts_Eval(data, firstTime,
+                                      Ts_EvalDerivative,
+                                      Ts_EvalPre).value_or(0.0);
+        }
+        if (postExtrap.mode == TsExtrapLinear) {
+            postExtrap = TsExtrapolation(TsExtrapSloped);
+            postExtrap.slope = Ts_Eval(data, lastTime,
+                                       Ts_EvalDerivative,
+                                       Ts_EvalAtTime).value_or(0.0);
+        }
+    }
 
     // Write back simplified extrapolation. This ensures we don't
     // breakdown in a looped section that actually behaves like held

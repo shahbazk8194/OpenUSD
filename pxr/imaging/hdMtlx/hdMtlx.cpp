@@ -44,6 +44,8 @@ TF_DEFINE_PRIVATE_TOKENS(
     _tokens,
     (texcoord)
     (geompropvalue)
+    (geomprop)
+    ((defaultInput, "default"))
     (filename)
     (ND_surface)
     (typeName)
@@ -210,6 +212,67 @@ _UsesTexcoordNode(mx::NodeDefPtr const& mxNodeDef)
         }
     }
     return false;
+}
+
+// Returns the geompropvalue/geompropvalueuniform node within the given
+// nodeDef's implementation nodegraph, or nullptr if the implementation is not
+// a nodegraph or contains no such node.
+static mx::NodePtr
+_GetWrappedGeompropValueNode(mx::NodeDefPtr const& mxNodeDef)
+{
+    if (!mxNodeDef) {
+        return nullptr;
+    }
+    mx::InterfaceElementPtr impl = mxNodeDef->getImplementation();
+    if (!impl || !impl->isA<mx::NodeGraph>()) {
+        return nullptr;
+    }
+    mx::NodeGraphPtr nodegraph = impl->asA<mx::NodeGraph>();
+    for (mx::NodePtr const& node : nodegraph->getNodes()) {
+        const std::string& category = node->getCategory();
+        if (category == "geompropvalue" ||
+            category == "geompropvalueuniform") {
+            return node;
+        }
+    }
+    return nullptr;
+}
+
+// Returns the name of the node input that the wrapped geompropvalue binds to
+// the given internal input via 'interfacename'. If there is no wrapper binding
+// (native geompropvalue nodes, or anything else), falls back to the internal
+// input name itself, which is the name native geompropvalue nodes use directly.
+static TfToken
+_GetPrimvarInputName(
+    mx::NodeDefPtr const& mxNodeDef,
+    TfToken const& geompropInputName)
+{
+    mx::NodePtr geompropNode = _GetWrappedGeompropValueNode(mxNodeDef);
+    if (geompropNode) {
+        mx::InputPtr input = geompropNode->getInput(geompropInputName.GetString());
+        if (input && !input->getInterfaceName().empty()) {
+            return TfToken(input->getInterfaceName());
+        }
+    }
+    return geompropInputName;
+}
+
+bool
+HdMtlxIsPrimvarReaderNodeDef(mx::NodeDefPtr const& mxNodeDef)
+{
+    return _GetWrappedGeompropValueNode(mxNodeDef) != nullptr;
+}
+
+TfToken
+HdMtlxGetPrimvarNameInputName(mx::NodeDefPtr const& mxNodeDef)
+{
+    return _GetPrimvarInputName(mxNodeDef, _tokens->geomprop);
+}
+
+TfToken
+HdMtlxGetPrimvarDefaultInputName(mx::NodeDefPtr const& mxNodeDef)
+{
+    return _GetPrimvarInputName(mxNodeDef, _tokens->defaultInput);
 }
 
 static std::string
@@ -443,8 +506,11 @@ _AddMaterialXNode(
     }
 
     // Primvar nodes:
-    // Save the node path so the primvarName can be declared in ShaderGen
-    if (mxNodeCategory == _tokens->geompropvalue) {
+    // Save the node path so the primvarName can be declared in ShaderGen.
+    // This covers native 'geompropvalue' nodes as well as nodes (such as
+    // UsdPrimvarReader) whose implementation wraps a geompropvalue node.
+    if (mxNodeCategory == _tokens->geompropvalue ||
+        HdMtlxIsPrimvarReaderNodeDef(mxNodeDef)) {
         mxHdData->hdPrimvarNodes.insert(hdNodePath);
     }
 
@@ -485,10 +551,18 @@ _AddNodeInput(
         // Add input with the connected ouptut type and set the output name 
         const mx::OutputPtr mxConnOutput = mxNextNodeDef->getOutput(
             conn.upstreamOutputName.GetString());
+        if (!mxConnOutput) {
+            TF_WARN("Could not find output named '%s' for node '%s' of type"
+                " '%s'\n", conn.upstreamOutputName.GetText(), 
+                conn.upstreamNodeName.GetText(), hdNextType.GetText());
+            return mxInput;
+        }
+
         TF_DEBUG(HDMTLX_DOCUMENT).Msg(
             "Adding input '%s' of type '%s' from multi output node <%s>\n", 
             inputName.GetText(), mxConnOutput->getType().c_str(),
             conn.upstreamNodeName.GetText());
+
         mxInput = mxCurrNode->addInput(inputName, mxConnOutput->getType());
         mxInput->setConnectedOutput(mxConnOutput);
     }
@@ -597,6 +671,12 @@ _GatherUpstreamNodes(
             mx::InputPtr mxInput =
                 _AddNodeInput(netInterface, currConn, connName, mxDoc, 
                     mxCurrNode, mxNextNode);
+            if (!mxInput) {
+                TF_WARN("Unable to connect node '%s' to input '%s' on node "
+                    "'%s'.\n", mxNextNode->getName().c_str(),
+                    connName.GetText(), mxCurrNode->getName().c_str());
+                continue;
+            }
             TF_DEBUG(HDMTLX_DOCUMENT).Msg(
                 "Connecting node '%s' to input '%s'\n",
                 mxNextNode->getName().c_str(), mxInput->getName().c_str());
@@ -642,6 +722,13 @@ _CreateNodeGraphFromTerminalNodeConnections(
             mx::InputPtr mxInput =
                 _AddNodeInput(netInterface, currConn, connName, mxDoc, 
                     mxShaderNode, mxUpstreamNode);
+            if (!mxInput) {
+                TF_WARN("Unable to connect output '%s' to input %s on terminal"
+                    "node '%s'\n",
+                    mxOutput->getName().c_str(), connName.GetText(), 
+                    terminalNodeName.GetText());
+                continue;
+            }
             TF_DEBUG(HDMTLX_DOCUMENT).Msg(
                 "Connecting NodeGraph output '%s' to input '%s'\n",
                 mxOutput->getName().c_str(), mxInput->getName().c_str());
@@ -718,7 +805,11 @@ HdMtlxCreateMtlxDocumentFromHdMaterialNetworkInterface(
 
     // Initialize a MaterialX Document
     mx::DocumentPtr mxDoc = mx::createDocument();
+#if MTLX_COMBINED_VERSION >= 13900
+    mxDoc->setDataLibrary(libraries);
+#else
     mxDoc->importLibrary(libraries);
+#endif
 
     // Get the version of the MaterialX document if specified, otherwise
     // default to v1.38. Note that we should always default to 1.38 to handle 

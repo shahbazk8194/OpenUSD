@@ -5,12 +5,13 @@ pxr_plugin(${PXR_PACKAGE}
 
     LIBRARIES
         tf
-        glf
+        gf
+        trace
+        hio
         ${PXRCORE_LIBRARY}
         ${PRMAN_LIBRARY}
 
     INCLUDE_DIRS
-        ${GLEW_INCLUDE_DIR}    
         ${RENDERMAN_INCLUDE_DIR}
 
     CPPFILES
@@ -22,3 +23,13 @@ pxr_plugin(${PXR_PACKAGE}
 
     DISABLE_PRECOMPILED_HEADERS
 )
+
+if(TARGET RtxHioImage)
+    if(WIN32)
+        target_compile_definitions(${PXR_PACKAGE} PRIVATE _WIN32)
+    elseif(APPLE)
+        target_compile_definitions(${PXR_PACKAGE} PRIVATE OSX)
+    elseif(UNIX)
+        target_compile_definitions(${PXR_PACKAGE} PRIVATE LINUX)
+    endif()
+endif()

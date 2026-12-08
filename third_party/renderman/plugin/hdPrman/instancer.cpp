@@ -49,6 +49,7 @@
 #include "pxr/base/vt/types.h"
 #include "pxr/base/vt/visitValue.h"
 #include "pxr/base/work/loops.h"
+#include "pxr/base/work/withScopedParallelism.h"
 
 #include "pxr/pxr.h"
 
@@ -183,16 +184,28 @@ struct _GetValueAtIndex {
     template <class T>
     VtValue operator()(const VtArray<T>& array) const
     {
+        return _AtIndex(array);
+    }
+
+    VtValue operator()(const VtValue& val) const
+    {
+        if (val.IsHolding<VtArray<SdfPath>>()) {
+            return _AtIndex(val.UncheckedGet<VtArray<SdfPath>>());
+        } else if (val.IsHolding<VtArray<SdfAssetPath>>()) {
+            return _AtIndex(val.UncheckedGet<VtArray<SdfAssetPath>>());
+        }
+        return VtValue();
+    }
+private:
+    template <class T>
+    VtValue _AtIndex(const VtArray<T>& array) const
+    {
         if (array.size() > _index) {
             return VtValue(array[_index]);
         }
         return VtValue();
     }
-    VtValue operator()(const VtValue&) const
-    {
-        return VtValue();
-    }
-private:
+
     size_t _index;
 };
 
@@ -1013,10 +1026,12 @@ HdPrmanInstancer::_PopulateInstancesForChild(
     tbb::queuing_mutex::scoped_lock lock(mutex);
     _ClockMsg("Populate Instances of <%s> from Child <%s> : Run",
         prototypePrimPath.GetText(), childInstancerId.GetText());
-    _PopulateInstances(renderParam, dirtyBits, childInstancerId,
-        prototypePrimPath, rileyPrototypeIds, coordSysList, prototypeParams,
-        prototypeXform, rileyMaterialIds, prototypePaths, lightShaderId,
-        subInstances, prototypeFlats);
+    WorkWithScopedParallelism([&]() {
+        _PopulateInstances(renderParam, dirtyBits, childInstancerId,
+            prototypePrimPath, rileyPrototypeIds, coordSysList, prototypeParams,
+            prototypeXform, rileyMaterialIds, prototypePaths, lightShaderId,
+            subInstances, prototypeFlats);
+    }, false);
 }
 
 void
@@ -1035,7 +1050,9 @@ HdPrmanInstancer::_DepopulateInstancesForChild(
     tbb::queuing_mutex::scoped_lock lock(mutex);
     _ClockMsg("Depopulate Instances of <%s> from Child <%s> : Run",
         prototypePrimPath.GetText(), childInstancerId.GetText());
-    _DepopulateInstances(renderParam, prototypePrimPath, protoIdsToKeep);
+    WorkWithScopedParallelism([&]() {
+        _DepopulateInstances(renderParam, prototypePrimPath, protoIdsToKeep);
+    }, false);
 }
 
 void
@@ -1974,6 +1991,7 @@ HdPrmanInstancer::_ResizeProtoMap(
     const size_t newSize)
 {
     HD_TRACE_FUNCTION();
+    HF_MALLOC_TAG_FUNCTION();
     _ProtoInstMap& protoInstMap = _protoMap.get(prototypePrimPath).map;
     for (riley::GeometryPrototypeId protoId : rileyPrototypeIds) {
         _InstanceIdVec& instIdVec = protoInstMap[protoId];

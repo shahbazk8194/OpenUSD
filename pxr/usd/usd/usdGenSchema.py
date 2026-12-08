@@ -344,7 +344,7 @@ class PropInfo(object):
         # If the property name in the layer exactly matches the multiple apply 
         # API schema instance name placeholder, it indicates the special intention
         # defining the "{nameSpacePrefix}:{instanceName}" property in the 
-        # generatedSchema. This would be the equivalent of definining a property
+        # generatedSchema. This would be the equivalent of defining a property
         # with an empty base name in the source schema.usda, but since an empty
         # property name is not allowed, we treat this case as if it were an empty
         # property name for generation purposes.
@@ -354,6 +354,8 @@ class PropInfo(object):
         self.name, self.generatedSchemaPropName = \
             _GetNameAndGeneratedSchemaPropNameForPropInfo(
                 sdfPropName, classInfo)
+
+        self.tokenId = _MakeValidTokenId(self.name)
 
         # Determine if this property will be an API schema override in the 
         # flattened stage.
@@ -491,7 +493,7 @@ class MultiApplyPropertyNamespace:
 
     @classmethod
     def Create(cls, prefix, useLiteralIdentifier):
-        return cls(prefix, _MakeValidToken(prefix, useLiteralIdentifier)) \
+        return cls(prefix, _MakeValidTokenId(prefix, useLiteralIdentifier)) \
                if prefix else None
 
 
@@ -789,7 +791,7 @@ def GetClassInfo(classes, cppClassName):
 
 def _MakeMultipleApplySchemaNameTemplate(apiSchemaName):
     # Multiple apply API schemas are allowed to specify other built-in 
-    # mulitple apply API schemas with or without a sub-instance name.
+    # multiple apply API schemas with or without a sub-instance name.
     # For example a multiple apply API schema named "MultiApplyAPI" can include
     # the metadata:
     #
@@ -1159,10 +1161,7 @@ def _MakeValidToken(tokenId, useLiteralIdentifier):
                 originalToken, tokenId))
     return tokenId
 
-
-def _AddToken(tokenDict, classTokenSet, tokenId, val, desc, 
-              useLiteralIdentifier=False):
-    """tokenId must be an identifier"""
+def _MakeValidTokenId(tokenId, useLiteralIdentifier=False):
 
     cppReservedKeywords = [
         "alignas", "alignof", "and", "and_eq", "asm", "atomic_cancel",
@@ -1185,10 +1184,8 @@ def _AddToken(tokenDict, classTokenSet, tokenId, val, desc,
     # If token is a reserved word in either language, append with underscore.
     # 'interface' is not a reserved word but is a macro on Windows when using
     # COM so we treat it as reserved.
-    # None is a reserved word for python3 
-    reserved = set(cppReservedKeywords + keyword.kwlist + [
+    reserved = set(cppReservedKeywords + pythonReservedKeywords + [
         'interface',
-        'None',
     ])
     
     if not Tf.IsValidIdentifier(tokenId):
@@ -1197,10 +1194,18 @@ def _AddToken(tokenDict, classTokenSet, tokenId, val, desc,
         # if not using literal identifier we always camelCase our valid
         # identifiers as per convention.
         tokenId = _CamelCase(tokenId)
- 
+
     # After conversion to camelCase, check if the token is reserved.
     if tokenId in reserved:
         tokenId = tokenId + '_'
+
+    return tokenId
+
+def _AddToken(tokenDict, classTokenSet, tokenId, val, desc, 
+              useLiteralIdentifier=False):
+    """tokenId must be an identifier"""
+
+    tokenId = _MakeValidTokenId(tokenId, useLiteralIdentifier)
 
     if tokenId in tokenDict:
         token = tokenDict[tokenId]
@@ -1238,12 +1243,12 @@ def GatherTokens(classes, libName, libTokens,
                 # For version 0, the identifier and family will be the same.
                 _AddToken(schemaIdentifierTokensDict, None, 
                     cls.usdPrimTypeName, cls.usdPrimTypeName, 
-                    'Schema identifer and family for {}'.format(cls.cppClassName), 
+                    'Schema identifier and family for {}'.format(cls.cppClassName), 
                     useLiteralIdentifier=True)
             else:
                 _AddToken(schemaIdentifierTokensDict, None, 
                     cls.usdPrimTypeName, cls.usdPrimTypeName, 
-                    'Schema identifer for {}'.format(cls.cppClassName), 
+                    'Schema identifier for {}'.format(cls.cppClassName), 
                     useLiteralIdentifier=True)
                 _AddToken(schemaIdentifierTokensDict, None, 
                     cls.family, cls.family, 
@@ -1538,7 +1543,7 @@ def _UpdatePlugInfoWithAPISchemaApplyInfo(clsDict, cls):
         instancesDict = {}
         for k, v in cls.apiSchemaInstances.items():
             instance = {}
-            # There can be canOnlyApplyTo metadata on a per isntance basis.
+            # There can be canOnlyApplyTo metadata on a per instance basis.
             if v.get(API_CAN_ONLY_APPLY):
                 instance.update(
                     {API_CAN_ONLY_APPLY: list(v.get(API_CAN_ONLY_APPLY))})

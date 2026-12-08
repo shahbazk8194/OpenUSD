@@ -8,6 +8,7 @@
 
 #include "pxr/usdImaging/usdImaging/dataSourceRelocatingSceneIndex.h"
 #include "pxr/usdImaging/usdImaging/flattenedDataSourceProviders.h"
+#include "pxr/usdImaging/usdImaging/modelSchema.h"
 #include "pxr/usdImaging/usdImaging/niInstanceAggregationSceneIndex.h"
 #include "pxr/usdImaging/usdImaging/niPrototypePruningSceneIndex.h"
 #include "pxr/usdImaging/usdImaging/niPrototypeSceneIndex.h"
@@ -218,33 +219,87 @@ private:
         HdSceneIndexBaseRefPtr const &prototypeSceneIndex,
         const bool forPrototype)
     {
+        // Relocate model:modelPath to primvars:model:modelPath.
+        // Since it can be an arbitrary ancestor path, we want to ignore it for
+        // hash computation while surviving instance aggregation.
+        // This way they end up as per-instance primvar on the instancer.
+        static const HdDataSourceLocator srcModelPathLocator(
+            UsdImagingModelSchema::GetSchemaToken(), 
+            UsdImagingModelSchemaTokens->modelPath);
+        static const HdDataSourceLocator dstModelPathPrimvarLocator(
+            HdPrimvarsSchema::GetSchemaToken(),
+            UsdImagingModelSchemaTokens->modelPathPrimvarName);
+
+        HdSceneIndexBaseRefPtr relocateModelPathSceneIndex = 
+            UsdImaging_DataSourceRelocatingSceneIndex::New(
+                prototypeSceneIndex,
+                srcModelPathLocator, dstModelPathPrimvarLocator,
+                UsdImaging_DataSourceRelocatingSceneIndex::IsNativeInstance);
+
         if (HdSkinningSettings::IsSkinningDeferred() && !forPrototype) {
             // Relocate skelBinding:animationSource to 
             // primvars:skel:animationSource so the skel instances
             // with different animationSource can be aggregated.
             // This also allows it to be aggregated to the instancer as an
-            // instance primvar.
+            // instance primvar. We only want to do this on native instances.
             //
-            // We hardcode the skelBinding tokens here so we don't have to 
+            // Note We hardcode the skelBinding tokens here so we don't have to 
             // introduce dependency to usdSkelImaging.
             static const HdDataSourceLocator srcSkelAnimLocator(
                 TfToken("skelBinding"), TfToken("animationSource"));
-            // This instance primvar will later be picked up by 
-            // UsdSkelImagingDataSourceXformResolver::GetInstanceAnimationSource()
-            static const HdDataSourceLocator dstPrimvarLocator(
+            static const HdDataSourceLocator dstSkelAnimPrimvarLocator(
                 HdPrimvarsSchema::GetSchemaToken(), 
                 UsdSkelTokens->skelAnimationSource);
 
-            return UsdImaging_NiInstanceAggregationSceneIndex::New(
+            // We then copy the instance primvar on the instancer to
+            // skelInstancedAnimationSources:sources after instance
+            // aggregation so it can be picked up by
+            // UsdSkelImagingDataSourceXformResolver, sharing the
+            // SkelInstancedAnimationSourcesAPI logic with point instancers.
+            //
+            // The IsInstancer filter only sees native instancers: this
+            // relocation sits directly on the instance aggregation scene
+            // index, whose GetPrim only returns its own UsdNiInstancer and
+            // binding scope prims, not its input's. So a user point
+            // instancer (with its own SkelInstancedAnimationSourcesAPI or a
+            // custom skel:animationSource primvar) is never touched. Keep the
+            // relocation here, or narrow the filter, if this chain changes.
+            //
+            // Same reason as above for hardcoding the skelAnimationSources 
+            // tokens here.
+            static const HdDataSourceLocator srcInstanceSkelAnimPrimvarLocator(
+                HdPrimvarsSchema::GetSchemaToken(), 
+                UsdSkelTokens->skelAnimationSource,
+                HdPrimvarSchemaTokens->primvarValue);
+            static const HdDataSourceLocator dstInstanceSkelAnimSourcesLocator(
+                TfToken("skelInstancedAnimationSources"), TfToken("sources"));
+
+            // We actullay don't have to check IsSkinningDeferred(), this
+            // relocation code path should work in both cases, if we don't
+            // relocate, the animationSource will be flattened onto the skeleton
+            // and we'll get it from dataSourceResolvedSkeletonPrim while if we 
+            // relocate, we will get it from the per-instance override on the 
+            // instancer through xformResolver.
+            // We keep the two code paths separate for now for clarity.
+            return 
                 UsdImaging_DataSourceRelocatingSceneIndex::New(
-                    prototypeSceneIndex,
-                    srcSkelAnimLocator, dstPrimvarLocator,
-                    /* forNativeInstance */ true),
-                forPrototype, _instanceDataSourceNames);
+                    UsdImaging_NiInstanceAggregationSceneIndex::New(
+                        UsdImaging_DataSourceRelocatingSceneIndex::New(
+                            relocateModelPathSceneIndex,
+                            srcSkelAnimLocator, 
+                            dstSkelAnimPrimvarLocator,
+                            UsdImaging_DataSourceRelocatingSceneIndex::
+                                IsNativeInstance),
+                        forPrototype, 
+                        _instanceDataSourceNames),
+                    srcInstanceSkelAnimPrimvarLocator, 
+                    dstInstanceSkelAnimSourcesLocator,
+                    UsdImaging_DataSourceRelocatingSceneIndex::IsInstancer, 
+                    /* blockSource */ false);
         }
         return
             UsdImaging_NiInstanceAggregationSceneIndex::New(
-                prototypeSceneIndex,
+                relocateModelPathSceneIndex,
                 forPrototype,
                 _instanceDataSourceNames);
     }
@@ -323,7 +378,7 @@ UsdImagingNiPrototypePropagatingSceneIndex::New(
 {
     return _New(inputSceneIndex,
                 /* prototypeName = */ TfToken(),
-                /* protoypeRootDs =*/ nullptr,
+                /* protoypeRootDs = */ nullptr,
                 std::make_shared<_SceneIndexCache>(
                     HdSceneIndexBasePtr(inputSceneIndex),
                     instanceDataSourceNames,

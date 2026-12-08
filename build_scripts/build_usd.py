@@ -13,7 +13,6 @@ if sys.version_info.major == 2:
              "of Python 3 instead.")
 
 import argparse
-import codecs
 import contextlib
 import ctypes
 import datetime
@@ -289,7 +288,7 @@ def Run(cmd, logCommandOutput = True, env = None):
     """Run the specified command in a subprocess."""
     PrintInfo('Running "{cmd}"'.format(cmd=cmd))
 
-    with codecs.open("log.txt", "a", "utf-8") as logfile:
+    with open("log.txt", "a", encoding="utf-8") as logfile:
         logfile.write(datetime.datetime.now().strftime("%Y-%m-%d %H:%M"))
         logfile.write("\n")
         logfile.write(cmd)
@@ -579,9 +578,10 @@ def PatchFile(filename, patches, multiLineMatches=False):
 def DownloadFileWithCurl(url, outputFilename):
     # Don't log command output so that curl's progress
     # meter doesn't get written to the log file.
+    # Only use curl's progress-bar meter (-#) on an interactive terminal.
     Run("curl {progress} -L -o {filename} {url}".format(
-        progress="-#" if verbosity >= 2 else "-s",
-        filename=outputFilename, url=url), 
+        progress="-#" if verbosity >= 2 and sys.stdout.isatty() else "-s",
+        filename=outputFilename, url=url),
         logCommandOutput=False)
 
 def DownloadFileWithPowershell(url, outputFilename):
@@ -938,14 +938,6 @@ def InstallBoost_Helper(context, force, buildArgs):
             '--with-regex'
         ]
 
-        if context.buildOIIO:
-            b2_settings.append("--with-date_time")
-
-        if context.buildOIIO or context.enableOpenVDB:
-            b2_settings.append("--with-chrono")
-            b2_settings.append("--with-system")
-            b2_settings.append("--with-thread")
-
         if context.enableOpenVDB:
             b2_settings.append("--with-iostreams")
 
@@ -961,9 +953,6 @@ def InstallBoost_Helper(context, force, buildArgs):
             # exclude the bzip2 compression from boost_iostreams (note that
             # OpenVDB uses blosc compression).
             b2_settings.append("-sNO_BZIP2=1")
-
-        if context.buildOIIO:
-            b2_settings.append("--with-filesystem")
 
         if force:
             b2_settings.append("-a")
@@ -1361,13 +1350,14 @@ PNG = Dependency("PNG", InstallPNG, "include/png.h")
 ############################################################
 # IlmBase/OpenEXR
 
-OPENEXR_URL = "https://github.com/AcademySoftwareFoundation/openexr/archive/refs/tags/v3.1.13.zip"
+OPENEXR_URL = "https://github.com/AcademySoftwareFoundation/openexr/archive/refs/tags/v3.3.6.zip"
 
 def InstallOpenEXR(context, force, buildArgs):
     with CurrentWorkingDirectory(DownloadURL(OPENEXR_URL, context, force)):
         RunCMake(context, force, 
                  ['-DOPENEXR_INSTALL_TOOLS=OFF',
-                  '-DOPENEXR_INSTALL_EXAMPLES=OFF',
+                  '-DOPENEXR_BUILD_TOOLS=OFF',
+                  '-DOPENEXR_BUILD_EXAMPLES=OFF',
 
                   # Force OpenEXR to build and use a separate Imath library
                   # instead of looking for one externally. This ensures that
@@ -1411,40 +1401,30 @@ if MacOS():
 
 def InstallBLOSC(context, force, buildArgs):
     with CurrentWorkingDirectory(DownloadURL(BLOSC_URL, context, force)):
-        # MacOS we can use the built in Zlib instead of the external one.
-        macArgs = ["-DPREFER_EXTERNAL_ZLIB=ON"]
+        # c-blosc's CMakeLists declares a cmake_minimum_required below 3.5,
+        # which is incompatible with CMake 4.x.
+        extraArgs = ["-DCMAKE_POLICY_VERSION_MINIMUM=3.5"]
+        # Prefer external zlib.
+        extraArgs += ["-DPREFER_EXTERNAL_ZLIB=ON"]
         if MacOS() and apple_utils.IsTargetArm(context):
             # Need to disable SSE for macOS ARM targets.
-            macArgs += ["-DDEACTIVATE_SSE2=ON"]
-        RunCMake(context, force, buildArgs + macArgs)
+            extraArgs += ["-DDEACTIVATE_SSE2=ON"]
+        RunCMake(context, force, buildArgs + extraArgs)
 
 BLOSC = Dependency("Blosc", InstallBLOSC, "include/blosc.h")
 
 ############################################################
 # OpenVDB
 
-OPENVDB_URL = "https://github.com/AcademySoftwareFoundation/openvdb/archive/refs/tags/v10.1.0.zip"
+OPENVDB_URL = "https://github.com/AcademySoftwareFoundation/openvdb/archive/refs/tags/v12.1.1.zip"
 
 def InstallOpenVDB(context, force, buildArgs):
     with CurrentWorkingDirectory(DownloadURL(OPENVDB_URL, context, force)):
-        # Back-port patch from OpenVDB PR #1977 to avoid errors when building
-        # with Xcode 16.3+. This fix is anticipated to be part of an OpenVDB
-        # 12.x release, which is in the VFX Reference Platform CY2025 and is
-        # several major versions ahead of what we currently use.
-        PatchFile("openvdb/openvdb/tree/NodeManager.h",
-                  [("OpT::template eval", "OpT::eval")])
-
-        # Replace BOOST_STATIC_ASSERT to workaround an "identifier not found"
-        # build failure on Windows with Visual Studio 2022. This change already
-        # exists upstream in OpenVDB 11.0.0+.
-        PatchFile("openvdb/openvdb/tools/VelocityFields.h",
-                  [("BOOST_STATIC_ASSERT(OrderRK <= 4);",
-                    "static_assert(OrderRK <= 4);")])
-
         extraArgs = [
             '-DOPENVDB_BUILD_PYTHON_MODULE=OFF',
             '-DOPENVDB_BUILD_BINARIES=OFF',
-            '-DOPENVDB_BUILD_UNITTESTS=OFF'
+            '-DOPENVDB_BUILD_UNITTESTS=OFF',
+            '-DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON',
         ]
 
         # Make sure to use boost installed by the build script and not any
@@ -1454,9 +1434,6 @@ def InstallOpenVDB(context, force, buildArgs):
         extraArgs.append('-DBLOSC_ROOT="{instDir}"'
                          .format(instDir=context.instDir))
         extraArgs.append('-DTBB_ROOT="{instDir}"'
-                         .format(instDir=context.instDir))
-        # OpenVDB needs Half type from IlmBase
-        extraArgs.append('-DILMBASE_ROOT="{instDir}"'
                          .format(instDir=context.instDir))
 
         # Add on any user-specified extra arguments.
@@ -1469,7 +1446,7 @@ OPENVDB = Dependency("OpenVDB", InstallOpenVDB, "include/openvdb/openvdb.h")
 ############################################################
 # OpenImageIO
 
-OIIO_URL = "https://github.com/OpenImageIO/oiio/archive/refs/tags/v2.5.16.0.zip"
+OIIO_URL = "https://github.com/AcademySoftwareFoundation/OpenImageIO/archive/refs/tags/v3.1.8.0.zip"
 
 def InstallOpenImageIO(context, force, buildArgs):
     with CurrentWorkingDirectory(DownloadURL(OIIO_URL, context, force)):
@@ -1501,13 +1478,6 @@ def InstallOpenImageIO(context, force, buildArgs):
         if not context.enablePtex:
             extraArgs.append('-DUSE_PTEX=OFF')
 
-        # Make sure to use boost installed by the build script and not any
-        # system installed boost
-        extraArgs.append('-DBoost_NO_SYSTEM_PATHS=ON')
-        # OIIO 2.5.16 requires Boost_NO_BOOST_CMAKE to be explicitly defined,
-        # else it sets it to ON.
-        extraArgs.append('-DBoost_NO_BOOST_CMAKE=OFF')
-
         # OpenImageIO 2.3.5 changed the default postfix for debug library
         # names from "" to "_d". USD's build system currently does not support
         # finding the library under this name, so as an interim workaround
@@ -1530,10 +1500,7 @@ OPENIMAGEIO = Dependency("OpenImageIO", InstallOpenImageIO,
 ############################################################
 # OpenColorIO
 
-if MacOS():
-    OCIO_URL = "https://github.com/AcademySoftwareFoundation/OpenColorIO/archive/refs/tags/v2.4.2.zip"
-else:
-    OCIO_URL = "https://github.com/AcademySoftwareFoundation/OpenColorIO/archive/refs/tags/v2.2.1.zip"
+OCIO_URL = "https://github.com/AcademySoftwareFoundation/OpenColorIO/archive/refs/tags/v2.4.2.zip"
 
 def InstallOpenColorIO(context, force, buildArgs):
     # build ocio dest file name based on the OCIO_URL version
@@ -1647,31 +1614,20 @@ PYOPENGL = PythonDependency("PyOpenGL", GetPyOpenGLInstructions,
 
 def GetPySideInstructions():
     # For licensing reasons, this script cannot install PySide itself.
-    if MacOS():
-        # PySide6 is required for Apple Silicon support, so is the default
-        # across all macOS hardware platforms.
-        return ('PySide6 is not installed. If you have pip '
-                'installed, run "pip install PySide6" '
-                'to install it, then re-run this script.\n'
-                'If PySide6 is already installed, you may need to '
-                'update your PYTHONPATH to indicate where it is '
-                'located.')
-    else:
-        return ('PySide2 or PySide6 are not installed. If you have pip '
-                'installed, run "pip install PySide2" '
-                'to install it, then re-run this script.\n'
-                'If PySide2 is already installed, you may need to '
-                'update your PYTHONPATH to indicate where it is '
-                'located.')
+    return ('PySide6 is not installed. If you have pip '
+            'installed, run "pip install PySide6" '
+            'to install it, then re-run this script.\n'
+            'If PySide6 is already installed, you may need to '
+            'update your PYTHONPATH to indicate where it is '
+            'located.')
 
 PYSIDE = PythonDependency("PySide", GetPySideInstructions,
-                          moduleNames=["PySide2", "PySide6"])
-
+                          moduleNames=["PySide6"])
 
 ############################################################
 # Alembic
 
-ALEMBIC_URL = "https://github.com/alembic/alembic/archive/refs/tags/1.8.5.zip"
+ALEMBIC_URL = "https://github.com/alembic/alembic/archive/refs/tags/1.8.10.zip"
 
 def InstallAlembic(context, force, buildArgs):
     with CurrentWorkingDirectory(DownloadURL(ALEMBIC_URL, context, force)):
@@ -1700,7 +1656,7 @@ DRACO = Dependency("Draco", InstallDraco, "include/draco/compression/decode.h")
 ############################################################
 # MaterialX
 
-MATERIALX_URL = "https://github.com/AcademySoftwareFoundation/MaterialX/archive/v1.39.4.zip"
+MATERIALX_URL = "https://github.com/AcademySoftwareFoundation/MaterialX/archive/v1.39.5.zip"
 
 def InstallMaterialX(context, force, buildArgs):
     with CurrentWorkingDirectory(DownloadURL(MATERIALX_URL, context, force)):
@@ -1767,6 +1723,24 @@ def InstallEmbree(context, force, buildArgs):
 
 EMBREE = Dependency("Embree", InstallEmbree,
                     "include/embree4/rtcore.h")
+
+############################################################
+############################################################
+# PMC
+
+PMC_URL = "https://gitlab.com/AOMediaVVM/reference-software/aomedia-pmc/-/archive/v18.0/aomedia-pmc-v18.0.zip"
+
+def InstallPmc(context, force, buildArgs):
+    with CurrentWorkingDirectory(DownloadURL(PMC_URL, context, force)):
+        cmakeOptions = [
+            '-DPMC_LIB_ONLY=TRUE',
+            '-DCMAKE_POSITION_INDEPENDENT_CODE=ON',
+        ]
+        cmakeOptions += buildArgs
+        RunCMake(context, force, cmakeOptions)
+
+PMC = Dependency("Pmc", InstallPmc, "include/pmc/pmDecoder.hpp")
+
 
 ############################################################
 # USD
@@ -1951,6 +1925,11 @@ def InstallUSD(context, force, buildArgs):
         else:
             extraArgs.append('-DPXR_ENABLE_MATERIALX_SUPPORT=OFF')
 
+        if context.buildPmc:
+            extraArgs.append('-DPXR_BUILD_PMC_PLUGIN=ON')
+        else:
+            extraArgs.append('-DPXR_BUILD_PMC_PLUGIN=OFF')
+
         if Windows() and not context.targetWasm:
             # Increase the precompiled header buffer limit.
             extraArgs.append('-DCMAKE_CXX_FLAGS="/Zm150"')
@@ -2127,12 +2106,14 @@ if MacOS():
         "--build-apple-framework",
         dest="build_apple_framework",
         action="store_true",
+        default=None,
         help=("Build USD as an Apple Framework "
               "(Default if using embedded platforms)"))
     subgroup.add_argument(
         "--no-build-apple-framework",
         dest="build_apple_framework",
         action="store_false",
+        default=None,
         help="Do not build USD as an Apple Framework (Default if macOS)")
 
     if apple_utils.IsHostArm():
@@ -2384,10 +2365,18 @@ subgroup.add_argument("--no-materialx", dest="build_materialx", action="store_fa
 group = parser.add_argument_group(title="TBB Options")
 subgroup = group.add_mutually_exclusive_group()
 subgroup.add_argument("--onetbb", dest="build_onetbb", action="store_true",
-                      default=False,
-                      help="Build using oneTBB instead of TBB")
+                      default=True,
+                      help="Build using oneTBB (default)")
 subgroup.add_argument("--no-onetbb", dest="build_onetbb", action="store_false",
-                      help="Build using TBB (default)")
+                      help="Build using TBB2020 instead of oneTBB")
+
+group = parser.add_argument_group(title="AOMedia Polygonal Mesh Coding Options")
+subgroup = group.add_mutually_exclusive_group()
+subgroup.add_argument("--pmc", dest="build_pmc", action="store_true",
+                      default=False,
+                      help="Build PMC library for USD")
+subgroup.add_argument("--no-pmc", dest="build_pmc", action="store_false",
+                      help="Do not build PMC library for USD (default)")
 
 args = parser.parse_args()
 
@@ -2483,8 +2472,10 @@ class InstallContext:
             if apple_utils.IsHostArm() and args.ignore_homebrew:
                 self.ignorePaths.append("/opt/homebrew")
 
-            self.buildAppleFramework = (args.build_apple_framework or
-                                        MacOSTargetEmbedded(self))
+            if args.build_apple_framework is None:
+                self.buildAppleFramework = MacOSTargetEmbedded(self)
+            else:
+                self.buildAppleFramework = args.build_apple_framework
 
             if self.buildAppleFramework:
                 self.buildShared = False
@@ -2579,6 +2570,9 @@ class InstallContext:
         # Note: wasm build requires requires building oneTBB
         self.buildOneTBB = args.build_onetbb or self.targetWasm
 
+        # - AOMedia Polygonal Mesh Coding
+        self.buildPmc = args.build_pmc
+
     def GetBuildArguments(self, dep):
         return self.buildArgs.get(dep.name.lower(), [])
        
@@ -2621,7 +2615,7 @@ if context.buildOneTBB or context.targetWasm:
 requiredDependencies = [TBB]
 
 if context.buildAlembic:
-    requiredDependencies += [ZLIB, OPENEXR, ALEMBIC]
+    requiredDependencies += [OPENEXR, ALEMBIC]
 
 if context.buildDraco:
     requiredDependencies += [DRACO]
@@ -2636,7 +2630,7 @@ if context.buildImaging:
     requiredDependencies += [OPENSUBDIV]
 
     if context.enableOpenVDB:
-        requiredDependencies += [ZLIB, TBB, BLOSC, BOOST, OPENEXR, OPENVDB]
+        requiredDependencies += [ZLIB, TBB, BLOSC, BOOST, OPENVDB]
     
     # When OCIO is required, we need to make sure it's built before OIIO, since
     # OIIO is dependent on OCIO.
@@ -2644,7 +2638,7 @@ if context.buildImaging:
         requiredDependencies += [ZLIB, OPENCOLORIO]
 
     if context.buildOIIO:
-        requiredDependencies += [ZLIB, BOOST, JPEG, TIFF, PNG, OPENEXR, OPENIMAGEIO]
+        requiredDependencies += [ZLIB, JPEG, TIFF, PNG, OPENEXR, OPENCOLORIO, OPENIMAGEIO]
 
     if context.buildEmbree:
         requiredDependencies += [TBB, EMBREE]
@@ -2652,7 +2646,10 @@ if context.buildImaging:
 if context.buildUsdview:
     requiredDependencies += [PYOPENGL, PYSIDE]
 
-# Wasm, Linux and MacOS provide zlib. Skipping it here avoids issues where a host 
+if context.buildPmc:
+    requiredDependencies += [PMC]
+
+# Wasm, Linux and MacOS provide zlib. Skipping it here avoids issues where a host
 # application loads a different version of zlib than the one we build against.
 # Building zlib is the default when a dependency requires it, although OpenUSD
 # itself does not require it. The --no-zlib flag can be passed to the build
@@ -2779,8 +2776,8 @@ if which("cmake"):
         # visionOS support was added in CMake 3.28
         cmake_required_version = (3, 28)
     else:
-        # OpenUSD requires CMake 3.26+
-        cmake_required_version = (3, 26)
+        # OpenUSD requires CMake 3.27+
+        cmake_required_version = (3, 27)
 
     cmake_version = GetCMakeVersion()
     if not cmake_version:
@@ -2838,19 +2835,16 @@ if PYSIDE in requiredDependencies:
     usdBuildArgs = context.GetBuildArguments(USD)
     given_pysideUic = 'PYSIDEUICBINARY' in " ".join(usdBuildArgs)
 
-    # The USD build will skip building usdview if pyside6-uic or pyside2-uic is
-    # not found, so check for it here to avoid confusing users. This list of 
+    # The USD build will skip building usdview if pyside6-uic is not found,
+    # so check for it here to avoid confusing users. This list of 
     # PySide executable names comes from cmake/modules/FindPySide.cmake
-    pyside6Uic = ["pyside6-uic"]
+    pyside6Uic = ["pyside6-uic", "python3-pyside6-uic"]
     found_pyside6Uic = any([which(p) for p in pyside6Uic])
-    pyside2Uic = ["pyside2-uic"]
-    found_pyside2Uic = any([which(p) for p in pyside2Uic])
-    if not given_pysideUic and not found_pyside2Uic and not found_pyside6Uic:
+    if not given_pysideUic and not found_pyside6Uic:
         PrintError("PySide's user interface compiler was not found -- please"
-                   " install PySide2 or PySide6 and adjust your PATH. (Note"
-                   " that this program may be named {0} depending on your"
-                   " platform)"
-                   .format(" or ".join(set(pyside2Uic+pyside6Uic))))
+                   " install PySide6 and adjust your PATH. (Note that this "
+                   "program may be named {0} depending on your platform)"
+                   .format(" or ".join(set(pyside6Uic))))
         sys.exit(1)
 
 # Summarize
@@ -2879,31 +2873,32 @@ if MacOS():
 """
 
 summaryMsg += """\
-    Variant                     {buildVariant}
-    Target                      {buildTarget}
-    UsdValidation               {buildUsdValidation}
-    Imaging                     {buildImaging}
-      Ptex support:             {enablePtex}
-      OpenVDB support:          {enableOpenVDB}
-      ImageIO support:          {buildImageIO}
-      OpenImageIO support:      {buildOIIO} 
-      OpenColorIO support:      {buildOCIO} 
-      Embree support:           {buildEmbree}
-      PRMan support:            {buildPrman}
-      Vulkan support:           {enableVulkan}
-    UsdImaging                  {buildUsdImaging}
-      usdview:                  {buildUsdview}
-    MaterialX support           {buildMaterialX}
-    Python support              {buildPython}
-      Python Debug:             {debugPython}
-      Python docs:              {buildPythonDocs}
-    Documentation               {buildHtmlDocs}
-    Tests                       {buildTests}
-    Examples                    {buildExamples}
-    Tutorials                   {buildTutorials}
-    Tools                       {buildTools}
-    Alembic Plugin              {buildAlembic}
-    Draco Plugin                {buildDraco}
+    Variant                          {buildVariant}
+    Target                           {buildTarget}
+    UsdValidation                    {buildUsdValidation}
+    Imaging                          {buildImaging}
+      Ptex support:                  {enablePtex}
+      OpenVDB support:               {enableOpenVDB}
+      ImageIO support:               {buildImageIO}
+      OpenImageIO support:           {buildOIIO}
+      OpenColorIO support:           {buildOCIO}
+      Embree support:                {buildEmbree}
+      PRMan support:                 {buildPrman}
+      Vulkan support:                {enableVulkan}
+    UsdImaging                       {buildUsdImaging}
+      usdview:                       {buildUsdview}
+    MaterialX support                {buildMaterialX}
+    Python support                   {buildPython}
+      Python Debug:                  {debugPython}
+      Python docs:                   {buildPythonDocs}
+    Documentation                    {buildHtmlDocs}
+    Tests                            {buildTests}
+    Examples                         {buildExamples}
+    Tutorials                        {buildTutorials}
+    Tools                            {buildTools}
+    Alembic Plugin                   {buildAlembic}
+    Draco Plugin                     {buildDraco}
+    AOMedia Polygonal Mesh Coding    {buildPmc}
 
   Dependencies                  {dependencies}"""
 
@@ -2984,6 +2979,7 @@ summaryMsg = summaryMsg.format(
     buildUsdValidation=("On" if context.buildUsdValidation else "Off"),
     buildAlembic=("On" if context.buildAlembic else "Off"),
     buildDraco=("On" if context.buildDraco else "Off"),
+    buildPmc=("On" if context.buildPmc else "Off"),
     buildMaterialX=("On" if context.buildMaterialX else "Off"),
     omittedSchemaGenScripts=(", ".join(omittedSchemaGenScripts)))
 

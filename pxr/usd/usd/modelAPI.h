@@ -52,7 +52,8 @@ class SdfAssetPath;
 /// \todo GetModelInstanceName()
 /// 
 ///
-class UsdModelAPI : public UsdAPISchemaBase
+class USD_API_TYPE UsdModelAPI
+    : public UsdAPISchemaBase
 {
 public:
     /// Compile time constant representing what kind of schema this class is.
@@ -286,6 +287,7 @@ public:
     /// Sets the model's assetInfo dictionary to \p info in the current edit 
     /// target.
     /// 
+    /// Dictionary values that are empty VtValue are invalid.
     USD_API
     void SetAssetInfo(const VtDictionary &info) const;
 

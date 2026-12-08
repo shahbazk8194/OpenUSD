@@ -6,22 +6,43 @@
 //
 #include "pxr/usdImaging/usdImaging/selectionSceneIndex.h"
 
+#include "pxr/usd/usdHydra/tokens.h"
+
 #include "pxr/usdImaging/usdImaging/debugCodes.h"
 #include "pxr/usdImaging/usdImaging/tokens.h"
 #include "pxr/usdImaging/usdImaging/usdPrimInfoSchema.h"
+
 #include "pxr/imaging/hd/concatenatedVectorDataSource.h"
+#include "pxr/imaging/hd/instanceIndicesSchema.h"
 #include "pxr/imaging/hd/instanceSchema.h"
 #include "pxr/imaging/hd/instancedBySchema.h"
-#include "pxr/imaging/hd/instanceIndicesSchema.h"
 #include "pxr/imaging/hd/instancerTopologySchema.h"
 #include "pxr/imaging/hd/retainedDataSource.h"
+#include "pxr/imaging/hd/sceneIndex.h"
 #include "pxr/imaging/hd/sceneIndexPrimView.h"
 #include "pxr/imaging/hd/selectionSchema.h"
 #include "pxr/imaging/hd/selectionsSchema.h"
 #include "pxr/imaging/hd/tokens.h"
+
+#include "pxr/usd/sdf/path.h"
+
+#include "pxr/base/tf/scopeDescription.h"
 #include "pxr/base/trace/trace.h"
+#include "pxr/base/vt/types.h"
+#include "pxr/base/work/loops.h"
+
+#include <cstddef>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 PXR_NAMESPACE_OPEN_SCOPE
+
+TF_DEFINE_ENV_SETTING(
+    USDIMAGING_SELECTION_USES_INCLUDE_NAMESPACE_DESCENDANTS, false,
+    "If true, the UsdImagingSelectionSceneIndex leaves traversing the "
+    "scene index to select the namespace descendants of a selected prim "
+    "path to clients, such as HdxSelectionSceneIndexObserver.");
 
 namespace UsdImagingSelectionSceneIndex_Impl
 {
@@ -119,12 +140,18 @@ _ToDs(const _InstanceIndicesVector &v)
 HdContainerDataSourceHandle
 _ToDs(const _Selection &s)
 {
+    static HdBoolDataSourceHandle const nsDs =
+        TfGetEnvSetting(USDIMAGING_SELECTION_USES_INCLUDE_NAMESPACE_DESCENDANTS)
+            ? HdRetainedTypedSampledDataSource<bool>::New(true)
+            : nullptr;
+
     return
         HdSelectionSchema::Builder()
             .SetFullySelected(
                 HdRetainedTypedSampledDataSource<bool>::New(true))
             .SetNestedInstanceIndices(
                 _ToDs(s.nestedInstanceIndices))
+            .SetIncludeNamespaceDescendants(nsDs)
             .Build();
 }
 
@@ -178,7 +205,7 @@ public:
         if (name != HdSelectionsSchema::GetSchemaToken()) {
             return inputSrc;
         }
-        
+
         auto it = _selectionInfo->primToSelections.find(_primPath);
         if (it == _selectionInfo->primToSelections.end()) {
             return inputSrc;
@@ -260,7 +287,7 @@ _GetInstanceIndicesForPrototype(
     if (!ds) {
         return {};
     }
-    return ds->GetTypedValue(0.0f);    
+    return ds->GetTypedValue(0.0f);
 }
 
 // If the prim in the scene index at prototypePath is a prototype,
@@ -272,11 +299,11 @@ _GetInstanceIndicesForPrototype(
 // identifies an instancer (that is a prim with an instancer topology
 // data source) and the instancer's prototype paths includes the prim
 // itself.
-// 
+//
 _InstanceIndices
 _ComputeAllInstanceIndicesForPrototype(
-    const SdfPath &prototypePath,
-    HdSceneIndexBaseRefPtr const &sceneIndex)
+    HdSceneIndexBaseRefPtr const &sceneIndex,
+    const SdfPath &prototypePath)
 {
     TRACE_FUNCTION();
 
@@ -324,8 +351,8 @@ _ComputeAllInstanceIndicesForPrototype(
 //
 _InstanceIndicesVector
 _ComputeAllNestedInstanceIndicesForPrototype(
-    const SdfPath &prototypePath,
-    HdSceneIndexBaseRefPtr const &sceneIndex)
+    HdSceneIndexBaseRefPtr const &sceneIndex,
+    const SdfPath &prototypePath)
 {
     TRACE_FUNCTION();
 
@@ -336,7 +363,7 @@ _ComputeAllNestedInstanceIndicesForPrototype(
     while (true) {
         _InstanceIndices instanceIndices =
             _ComputeAllInstanceIndicesForPrototype(
-                path, sceneIndex);
+                sceneIndex, path);
 
         if (TfDebug::IsEnabled(USDIMAGING_SELECTION)) {
             if (!instanceIndices.instancer.IsEmpty()) {
@@ -365,8 +392,8 @@ _ComputeAllNestedInstanceIndicesForPrototype(
 
 std::vector<_PrimAndNestedInstanceIndices>
 _ComputePiPropagatedPathsAndNestedInstanceIndices(
-    HdContainerDataSourceHandle const &primSource,
-    HdSceneIndexBaseRefPtr const &sceneIndex)
+    HdSceneIndexBaseRefPtr const &sceneIndex,
+    HdContainerDataSourceHandle const &primSource)
 {
     TRACE_FUNCTION();
 
@@ -381,25 +408,25 @@ _ComputePiPropagatedPathsAndNestedInstanceIndices(
     }
 
     for (const TfToken &name : propagatedPrototypesDs->GetNames()) {
-        HdPathDataSourceHandle const propagatedPrototypeDs =
-            HdPathDataSource::Cast(propagatedPrototypesDs->Get(name));
+        const HdPathArrayDataSourceHandle propagatedPrototypeDs =
+            HdPathArrayDataSource::Cast(propagatedPrototypesDs->Get(name));
         if (!propagatedPrototypeDs) {
             continue;
         }
 
-        const SdfPath &propagatedPrototype =
+        const VtArray<SdfPath> &propagatedPrototypes =
             propagatedPrototypeDs->GetTypedValue(0.0f);
 
-        TF_DEBUG(USDIMAGING_SELECTION).Msg(
-            "            Prim is PI prototype with propagated copy at %s\n",
-            propagatedPrototype.GetText());
+        for (const SdfPath &propagatedPrototype : propagatedPrototypes) {
+            TF_DEBUG(USDIMAGING_SELECTION).Msg(
+                "            Prim is PI prototype with propagated copy at %s\n",
+                propagatedPrototype.GetText());
 
-        result.push_back(
-            { propagatedPrototype,
-              _ComputeAllNestedInstanceIndicesForPrototype(
-                  propagatedPrototype, sceneIndex)});
+            result.push_back({ propagatedPrototype,
+                _ComputeAllNestedInstanceIndicesForPrototype(
+                    sceneIndex, propagatedPrototype)});
+        }
     }
-
     return result;
 }
 
@@ -450,8 +477,8 @@ _ComputeNiPrototypePathAndInstanceIndices(
 // conforming to HdInstanceIndicesSchema.
 std::pair<SdfPath, _InstanceIndices>
 _ComputeNiPrototypePathAndInstanceIndices(
-    HdContainerDataSourceHandle const &primSource,
-    HdSceneIndexBaseRefPtr const &sceneIndex)
+    HdSceneIndexBaseRefPtr const &sceneIndex,
+    HdContainerDataSourceHandle const &primSource)
 {
     TRACE_FUNCTION();
 
@@ -474,11 +501,11 @@ _ComputeNiPrototypePathAndInstanceIndices(
         instanceSchema, instancerTopologySchema);
 }
 
-bool
+_PrimAndNestedInstanceIndices
 _TranslatePathToNiPrototype(
-    HdContainerDataSourceHandle const &primSource,
     HdSceneIndexBaseRefPtr const &sceneIndex,
-    _PrimAndNestedInstanceIndices * const primAndInstanceIndices)
+    HdContainerDataSourceHandle const &primSource,
+    const _PrimAndNestedInstanceIndices &primAndInstanceIndices)
 {
     TRACE_FUNCTION();
 
@@ -486,24 +513,26 @@ _TranslatePathToNiPrototype(
     _InstanceIndices instanceIndices;
     std::tie(prototypePath, instanceIndices) =
         _ComputeNiPrototypePathAndInstanceIndices(
-            primSource,
-            sceneIndex);
-    
+            sceneIndex,
+            primSource);
+
     if (prototypePath.IsEmpty()) {
-        return false;
+        return primAndInstanceIndices;
     }
 
     TF_DEBUG(USDIMAGING_SELECTION).Msg(
         "            Prim is USD native instance of prototype %s\n",
         prototypePath.GetText());
-    
+
     // If we hit an instance, we need to replace the path to
     // the prototype (in the scene index) that this instance
     // is instancing. More precisely, the prototype that
     // was added by the prototype propagating scene index after
     // instancing aggregation.
-    primAndInstanceIndices->prim = std::move(prototypePath);
 
+    _PrimAndNestedInstanceIndices result{
+        prototypePath, primAndInstanceIndices.nestedInstanceIndices};
+    
     if (!instanceIndices.instancer.IsEmpty()) {
         TF_DEBUG(USDIMAGING_SELECTION).Msg(
             "                Instancer: %s\n"
@@ -515,15 +544,15 @@ _TranslatePathToNiPrototype(
         // as what instancer was added by instance aggregation to
         // realize this instance and what the instance index within
         // that instancer is.
-        primAndInstanceIndices->nestedInstanceIndices.push_back(
+        result.nestedInstanceIndices.push_back(
             std::move(instanceIndices));
     }
 
     TF_DEBUG(USDIMAGING_SELECTION).Msg(
         "            New path: %s\n",
-        primAndInstanceIndices->prim.GetText());
- 
-    return true;
+        result.prim.GetText());
+
+    return result;
 }
 
 _InstanceIndicesVector
@@ -540,21 +569,18 @@ _Concat(const _InstanceIndicesVector &a,
 // this copy as well. Add the copy to the entries.
 void
 _AddPiPropagatedPrototypes(
-    HdContainerDataSourceHandle const &primSource,
     HdSceneIndexBaseRefPtr const &sceneIndex,
+    HdContainerDataSourceHandle const &primSource,
     const _PrimAndNestedInstanceIndices &primAndInstanceIndices,
     std::vector<_PrimAndNestedInstanceIndices> * const newPrimAndInstanceIndices)
 {
     TRACE_FUNCTION();
 
-    const _InstanceIndicesVector oldIndices =
-        primAndInstanceIndices.nestedInstanceIndices;
-
     const std::vector<_PrimAndNestedInstanceIndices> propagatedPathsAndIndices =
         _ComputePiPropagatedPathsAndNestedInstanceIndices(
-            primSource, sceneIndex);
+            sceneIndex, primSource);
 
-    for (auto &propagatedPathAndIndices : propagatedPathsAndIndices) {
+    for (const auto &propagatedPathAndIndices : propagatedPathsAndIndices) {
 
         TF_DEBUG(USDIMAGING_SELECTION).Msg(
             "            New path: %s\n",
@@ -562,44 +588,45 @@ _AddPiPropagatedPrototypes(
 
         newPrimAndInstanceIndices->push_back(
             { propagatedPathAndIndices.prim,
-              _Concat(oldIndices,
+              _Concat(primAndInstanceIndices.nestedInstanceIndices,
                       propagatedPathAndIndices.nestedInstanceIndices)});
-    }             
-}       
+    }
+}
 
 // Given the instancing information to select a prim at
 // primAndInstanceIndices.prim, compute the information to select
-// the child at primName.
+// it in the scene index, translating it to the prototype if the prim
+// is a native instance or adding the propagated prototypes if the prim
+// is a point instancer prototype.
 void
-_AppendNameToSceneIndexPrimsAndInstanceIndices(
-    _PrimAndNestedInstanceIndices primAndInstanceIndices,
-    const TfToken &primName,
+_ComputeSceneIndexPrimsAndInstanceIndicesHelper(
     HdSceneIndexBaseRefPtr const &sceneIndex,
+    const _PrimAndNestedInstanceIndices &primAndInstanceIndices,
     std::vector<_PrimAndNestedInstanceIndices> * const result)
 {
     TRACE_FUNCTION();
 
-    SdfPath &prim = primAndInstanceIndices.prim;
-    prim = prim.AppendChild(primName);
-
-    HdContainerDataSourceHandle const primSource =
-        sceneIndex->GetPrim(prim).dataSource;
+    const SdfPath &prim = primAndInstanceIndices.prim;
 
     TF_DEBUG(USDIMAGING_SELECTION).Msg(
         "            Scene index prim to process: %s\n",
         prim.GetText());
 
-    if (!_TranslatePathToNiPrototype(
-            primSource,
+
+    HdContainerDataSourceHandle const primSource =
+        sceneIndex->GetPrim(prim).dataSource;
+
+    result->push_back(
+        _TranslatePathToNiPrototype(
             sceneIndex,
-            &primAndInstanceIndices)) {
-        _AddPiPropagatedPrototypes(
             primSource,
-            sceneIndex,
-            primAndInstanceIndices,
-            result);
-    }
-    result->push_back(std::move(primAndInstanceIndices));
+            primAndInstanceIndices));
+
+    _AddPiPropagatedPrototypes(
+        sceneIndex,
+        primSource,
+        primAndInstanceIndices,
+        result);
 }
 
 // Given a usd proxy path, computes the corresponding paths in the scene index
@@ -684,7 +711,7 @@ _AppendNameToSceneIndexPrimsAndInstanceIndices(
 //         prototypeIndex: 0
 //         instance indices: [ 0, 1 ]
 //       ]
-// 
+//
 //
 // Example 2:
 //
@@ -756,7 +783,8 @@ _AppendNameToSceneIndexPrimsAndInstanceIndices(
 //
 std::vector<_PrimAndNestedInstanceIndices>
 _ComputeSceneIndexPrimsAndInstanceIndices(
-    const SdfPath &usdPath, HdSceneIndexBaseRefPtr const &sceneIndex)
+    HdSceneIndexBaseRefPtr const &sceneIndex,
+    const SdfPath &usdPath)
 {
     TRACE_FUNCTION();
 
@@ -776,9 +804,10 @@ _ComputeSceneIndexPrimsAndInstanceIndices(
 
         std::vector<_PrimAndNestedInstanceIndices> newResult;
 
-        for (const _PrimAndNestedInstanceIndices &primAndIndices : result) {
-            _AppendNameToSceneIndexPrimsAndInstanceIndices(
-                primAndIndices, primName, sceneIndex, &newResult);
+        for (_PrimAndNestedInstanceIndices &primAndIndices : result) {
+            primAndIndices.prim = primAndIndices.prim.AppendChild(primName);
+            _ComputeSceneIndexPrimsAndInstanceIndicesHelper(
+                sceneIndex, std::move(primAndIndices), &newResult);
         }
 
         result = std::move(newResult);
@@ -813,41 +842,140 @@ _ComputeSceneIndexPrimsAndInstanceIndices(
 }
 
 bool
-_PrimTypeSupportsSelection(const TfToken &primType)
+_IsGenerativeProcedural(const HdSceneIndexPrim& prim)
+{
+    // Technically, generative procedurals do not need to have this type.
+    // The generativeProceduralResolvingSceneIndex can be configured to
+    // look for specific types.
+    return prim.primType == UsdHydraTokens->hydraGenerativeProcedural;
+}
+
+struct _Node
+{
+    SdfPath prim;
+    bool skipped = false;
+    SdfPath niPrototype;
+    SdfPath niInstancer;
+    int niPrototypeIndex = 0;
+    VtIntArray niInstanceIndices;
+    bool supportsSelection = false;
+    std::vector<_PrimAndNestedInstanceIndices> piPropagatedSeeds;
+    SdfPathVector childPrims;
+    size_t childBegin = 0;
+    size_t childEnd = 0;
+};
+
+void
+_ClassifyNodes(
+    const size_t begin,
+    const size_t end,
+    const _PrimAndNestedInstanceIndices& seed,
+    const HdSceneIndexBaseRefPtr& sceneIndex,
+    std::vector<_Node>* const nodes)
+{
+    for (size_t i = begin; i < end; ++i) {
+        _Node& node = (*nodes)[i];
+
+        if (node.prim.GetNameToken() ==
+            UsdImagingTokens->niPropagatedPrototypesScope) {
+            //
+            // Do not descend into the NI propagated prototypes here.
+            //
+            // That is: the fact that the user selects a namespace ancestor
+            // of a NI propagated prototype is accidental. The relevant
+            // information for populating the selection schema of the
+            // geometry in a NI propagated prototype is which corresponding
+            // instances are selected. See HYD-3646.
+            //
+            node.skipped = true;
+            continue;
+        }
+
+        const HdSceneIndexPrim prim = sceneIndex->GetPrim(node.prim);
+
+        SdfPath prototypePath;
+        _InstanceIndices instanceIndices;
+        std::tie(prototypePath, instanceIndices) =
+            _ComputeNiPrototypePathAndInstanceIndices(
+                sceneIndex,
+                prim.dataSource);
+        const bool isNativeInstance = !prototypePath.IsEmpty();
+
+        if (isNativeInstance) {
+            node.niPrototype = std::move(prototypePath);
+            node.niInstancer = std::move(instanceIndices.instancer);
+            node.niPrototypeIndex = instanceIndices.prototypeIndex;
+            node.niInstanceIndices = std::move(instanceIndices.instanceIndices);
+        } else {
+            _PrimAndNestedInstanceIndices primAndNestedInstanceIndices = seed;
+            primAndNestedInstanceIndices.prim = node.prim;
+
+            // Check if this prim is the prototype of a point instancer.
+            // If yes, note the corresponding propagated prototype to add to
+            // the seeds below.
+            _AddPiPropagatedPrototypes(
+                sceneIndex,
+                prim.dataSource,
+                primAndNestedInstanceIndices,
+                &node.piPropagatedSeeds);
+
+            node.supportsSelection = HdPrimTypeIsGprim(prim.primType) ||
+                _IsGenerativeProcedural(prim);
+        }
+
+        node.childPrims = sceneIndex->GetChildPrimPaths(node.prim);
+    }
+}
+
+static const size_t _grainSize = 32;
+
+std::vector<_Node>
+_TraverseDescendants(
+    const _PrimAndNestedInstanceIndices& seed,
+    const HdSceneIndexBaseRefPtr& sceneIndex)
 {
     TRACE_FUNCTION();
 
-    if (primType.IsEmpty()) {
-        return false;
-    }
-    for (const TfToken &t : {
-            // "Rprims"
+    std::vector<_Node> nodes(1);
+    nodes[0].prim = seed.prim;
 
-            // Most frequent ones on top
-            HdPrimTypeTokens->mesh,
-            HdPrimTypeTokens->basisCurves,
-            HdPrimTypeTokens->points,
-            HdPrimTypeTokens->nurbsPatch,
-            HdPrimTypeTokens->nurbsCurves,
-            HdPrimTypeTokens->volume,
-            HdPrimTypeTokens->tetMesh,
-            HdPrimTypeTokens->geomSubset,
-            HdPrimTypeTokens->plane,
+    size_t levelBegin = 0;
+    size_t levelEnd = nodes.size();
 
-            HdPrimTypeTokens->capsule,
-            HdPrimTypeTokens->cone,
-            HdPrimTypeTokens->cube,
-            HdPrimTypeTokens->cylinder,
-            HdPrimTypeTokens->sphere,
-            HdPrimTypeTokens->model }) {
-        if (primType == t) {
-            return true;
+    while (levelBegin < levelEnd) {
+        if (levelEnd - levelBegin < _grainSize) {
+            // Too few prims to be worth spawning tasks for.
+            _ClassifyNodes(levelBegin, levelEnd, seed, sceneIndex, &nodes);
+        } else {
+            WorkParallelForN(
+                levelEnd - levelBegin,
+                [&](const size_t begin, const size_t end) {
+                    _ClassifyNodes(
+                        levelBegin + begin, levelBegin + end,
+                        seed, sceneIndex, &nodes);
+                },
+                _grainSize);
         }
+
+        for (size_t i = levelBegin; i < levelEnd; ++i) {
+            const SdfPathVector childPrims = std::move(nodes[i].childPrims);
+            nodes[i].childPrims = SdfPathVector();
+
+            const size_t childBegin = nodes.size();
+            for (const SdfPath& childPrim : childPrims) {
+                nodes.emplace_back();
+                nodes.back().prim = childPrim;
+            }
+            nodes[i].childBegin = childBegin;
+            nodes[i].childEnd = nodes.size();
+        }
+
+        levelBegin = levelEnd;
+        levelEnd = nodes.size();
     }
 
-    return false;
+    return nodes;
 }
-
 
 // For each seed, traverses the name space children and collects them
 // recursively as follows:
@@ -857,6 +985,9 @@ _PrimTypeSupportsSelection(const TfToken &primType)
 // - If it is a native instance, aggregate them by prototype and instancer
 //   and add the prototype to the result with the respective instance indices.
 //
+// Traversal is wavefront (serial in depth, parallel in breadth). This allows
+// us to parallelize while still skipping descending into propagated native
+// prototypes.
 std::vector<_PrimAndNestedInstanceIndices>
 _ExpandToDescendants(
     std::vector<_PrimAndNestedInstanceIndices> &&seeds,
@@ -874,7 +1005,7 @@ _ExpandToDescendants(
                 SdfPath, // Propagated native prototype
                 SdfPath, // Instancer
                 int>; // Prototype index
-        
+
         std::map<NiInstanceSignature, VtIntArray>
             niInstanceSignatureToInstanceIndices;
 
@@ -882,72 +1013,54 @@ _ExpandToDescendants(
             "        Processing seed %s\n",
             seeds[i].prim.GetText());
 
-        HdSceneIndexPrimView view(sceneIndex, seeds[i].prim);
+        const _PrimAndNestedInstanceIndices seed = seeds[i];
+        std::vector<_Node> nodes = _TraverseDescendants(seed, sceneIndex);
+        std::vector<size_t> stack;
+        stack.push_back(0);
 
-        for (auto it = view.begin(); it != view.end(); ++it) {
-            const SdfPath &descendant = *it;
+        while (!stack.empty()) {
+            _Node& node = nodes[stack.back()];
+            stack.pop_back();
 
-            if (descendant.GetNameToken() ==
-                            UsdImagingTokens->niPropagatedPrototypesScope) {
-                //
-                // Do not descend into the NI propagated prototypes here.
-                //
-                // That is: the fact that the user selects a namespace ancestor
-                // of a NI propagated prototype is accidental. The relevant
-                // information for populating the selection schema of the
-                // geometry in a NI propagated prototype is which corresponding
-                // instances are selected. See HYD-3646.
-                //
-                it.SkipDescendants();
+            for (size_t ci = node.childEnd; ci > node.childBegin; --ci) {
+                stack.push_back(ci - 1);
+            }
+
+            if (node.skipped) {
                 continue;
             }
 
-            const HdSceneIndexPrim prim =
-                sceneIndex->GetPrim(descendant);
-
-            SdfPath prototypePath;
-            _InstanceIndices instanceIndices;
-            std::tie(prototypePath, instanceIndices) =
-                _ComputeNiPrototypePathAndInstanceIndices(
-                    prim.dataSource,
-                    sceneIndex);
-            const bool isNativeInstance = !prototypePath.IsEmpty();
-
-            if (isNativeInstance) {
+            if (!node.niPrototype.IsEmpty()) {
                 // Aggregate native instances.
                 const NiInstanceSignature sig{
-                    std::move(prototypePath),
-                    std::move(instanceIndices.instancer),
-                    instanceIndices.prototypeIndex};
+                    std::move(node.niPrototype),
+                    std::move(node.niInstancer),
+                    node.niPrototypeIndex};
 
                 VtIntArray &indices =
                     niInstanceSignatureToInstanceIndices[sig];
-                for (const int i : instanceIndices.instanceIndices) {
-                    indices.push_back(i);
+                for (const int index : node.niInstanceIndices) {
+                    indices.push_back(index);
                 }
-            } else {
+                continue;
+            }
+
+            for (_PrimAndNestedInstanceIndices& piPropagatedSeed :
+                node.piPropagatedSeeds) {
+                seeds.push_back(std::move(piPropagatedSeed));
+            }
+
+            if (node.supportsSelection) {
                 _PrimAndNestedInstanceIndices
-                    primAndNestedInstanceIndices = seeds[i];
-                primAndNestedInstanceIndices.prim = descendant;
-
-                // Check if this prim is the prototype of a point instancer.
-                // If yes, add corresponding propagated prototype to seeds.
-                _AddPiPropagatedPrototypes(
-                    prim.dataSource,
-                    sceneIndex,
-                    primAndNestedInstanceIndices,
-                    &seeds);
-
-                if (_PrimTypeSupportsSelection(prim.primType)) {
-                    result.push_back(std::move(primAndNestedInstanceIndices));
-                }
+                    primAndNestedInstanceIndices = seed;
+                primAndNestedInstanceIndices.prim = std::move(node.prim);
+                result.push_back(std::move(primAndNestedInstanceIndices));
             }
         }
 
         // Process aggregated native instances.
         for (const auto &it : niInstanceSignatureToInstanceIndices) {
-            _PrimAndNestedInstanceIndices
-                primAndNestedInstanceIndices = seeds[i];
+            _PrimAndNestedInstanceIndices primAndNestedInstanceIndices = seed;
             const SdfPath &niPropagatedPrototype = std::get<0>(it.first);
             const SdfPath &instancer = std::get<1>(it.first);
             const int &prototypeIndex = std::get<2>(it.first);
@@ -958,7 +1071,7 @@ _ExpandToDescendants(
                   prototypeIndex,
                   /* instanceIndices = */ std::move(it.second) });
 
-            seeds.push_back(primAndNestedInstanceIndices);            
+            seeds.push_back(primAndNestedInstanceIndices);
         }
 
         ++i;
@@ -1018,25 +1131,35 @@ UsdImagingSelectionSceneIndex::AddSelection(
 {
     TRACE_FUNCTION();
 
+    TF_DESCRIBE_SCOPE("Selecting prims under %s", usdPath.GetText());
+
     TF_DEBUG(USDIMAGING_SELECTION).Msg(
-        "UsdImagingSelectionSceneInedx::AddSelection(usdPath = %s)\n",
+        "UsdImagingSelectionSceneIndex::AddSelection(usdPath = %s)\n",
         usdPath.GetText());
 
-    // From the USD path, compute the corresponding selections for 
+    // From the USD path, compute the corresponding selections for
     // the paths in the scene index - taking into account, e.g.,
     // that selecting a native instance in USD should translate into
-    // selecting the prototype and its descendants and add to the
-    // selections schema the index of the native instance.
-    const std::vector<_PrimAndNestedInstanceIndices> primsAndIndices =
-        _ExpandToDescendants(
-            _ComputeSceneIndexPrimsAndInstanceIndices(
-                usdPath,
-                _GetInputSceneIndex()),
-            _GetInputSceneIndex());
-            
+    // selecting the prototype and add to the selections schema the
+    // index of the native instance.
+    std::vector<_PrimAndNestedInstanceIndices> primsAndIndices =
+        _ComputeSceneIndexPrimsAndInstanceIndices(
+            _GetInputSceneIndex(),
+            usdPath);
+
+    // Unless clients expand the selection to namespace descendants
+    // (through HdSelectionSchema::GetIncludeNamespaceDescendants),
+    // we need to do it here.
+    if (!TfGetEnvSetting(
+            USDIMAGING_SELECTION_USES_INCLUDE_NAMESPACE_DESCENDANTS)) {
+        primsAndIndices =
+            _ExpandToDescendants(
+                std::move(primsAndIndices),
+                _GetInputSceneIndex());
+    }
 
     SdfPathSet dirtiedPrims;
-    
+
     for (const _PrimAndNestedInstanceIndices &primAndIndices : primsAndIndices) {
         const SdfPath &prim = primAndIndices.prim;
         _Selections &selections = _selectionInfo->primToSelections[prim];
@@ -1047,7 +1170,7 @@ UsdImagingSelectionSceneIndex::AddSelection(
     if (dirtiedPrims.empty()) {
         return;
     }
-    
+
     HdSceneIndexObserver::DirtiedPrimEntries entries;
     entries.reserve(dirtiedPrims.size());
     for (const SdfPath &dirtiedPrim : dirtiedPrims) {

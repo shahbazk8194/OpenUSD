@@ -28,6 +28,8 @@
 #include "pxr/base/work/utils.h"
 #include "pxr/base/work/withScopedParallelism.h"
 
+#include <tbb/concurrent_queue.h>
+
 PXR_NAMESPACE_OPEN_SCOPE
 
 namespace {
@@ -103,13 +105,36 @@ struct _CollectPathsXf
     mutable SdfPathSet paths;
 };
 
-// Append an SdfPath to its transform.
+// Append an SdfPath to its transform, along with any target paths embedded in
+// it (e.g. /B.bar in /C.summed[/B.bar]), since the path also refers to those
+// objects and must be fixed up when they are edited.
 SdfPath
 _CollectPath(
     SdfPath const &path, _CollectPathsXf const &xf)
 {
     xf.paths.insert(path);
+    if (path.ContainsTargetPath()) {
+        SdfPathVector targetPaths;
+        path.GetAllTargetPathsRecursively(&targetPaths);
+        xf.paths.insert(targetPaths.begin(), targetPaths.end());
+    }
     return path;
+}
+
+// Return true if \p path or any target path embedded in it has \p prefix.
+bool
+_PathOrEmbeddedTargetHasPrefix(SdfPath const &path, SdfPath const &prefix)
+{
+    if (path.HasPrefix(prefix)) {
+        return true;
+    }
+    if (!path.ContainsTargetPath()) {
+        return false;
+    }
+    SdfPathVector targetPaths;
+    path.GetAllTargetPathsRecursively(&targetPaths);
+    return std::any_of(targetPaths.begin(), targetPaths.end(),
+        [&prefix](SdfPath const &p) { return p.HasPrefix(prefix); });
 }
 
 // Namespace edit SdfPath by replacing its prefix.
@@ -135,9 +160,9 @@ _PathListOpNamespaceEdit(SdfPathListOp const &listOp, _NamespaceEditXf const& xf
             if (!path.IsAbsolutePath()) {
                 return std::optional<SdfPath>(path);
             }
-            // If the path doesn't start with the old path, it is not 
-            // affected and returned unmodified.
-            if (!path.HasPrefix(xf.oldPath)) {
+            // If neither the path nor any target path embedded in it starts
+            // with the old path, it is not affected and returned unmodified.
+            if (!_PathOrEmbeddedTargetHasPrefix(path, xf.oldPath)) {
                 return std::optional<SdfPath>(path);
             }
             // Otherwise we found an affected path. If we've deleted
@@ -1430,12 +1455,22 @@ UsdNamespaceEditor::_EditProcessor::_GatherPathBearingFieldEditsForStage(
             continue;
         }
 
-        // First we're only going to look at specs that originated from
-        // the root node of the prim index (local opinions). These specs can 
-        // be edited to update the relevant path-bearing fields.
+        // First we're only going to look at specs that originated from nodes 
+        // within the local layer stack, since these specs can be edited to 
+        // update the relevant path-bearing fields.
         for (const auto &specInfo : *specs) {
-            // Stop when we hit a non-root node as the specs are in strength order.
-            if (!specInfo.originatingNode.IsRootNode()) {
+            // We only care about local and variant opinions here as other arcs
+            // within the local layer stack will have their specs fixed up 
+            // directly.
+            if (specInfo.originatingNode.GetPath().StripAllVariantSelections() 
+                != specInfo.originatingNode.GetRootNode().GetPath()) {
+                continue;
+            }
+
+            // We only want opinions from the root layer stack. Since the specs
+            // are in strength order, if we have reached a layer not in the 
+            // local layer stack, we are done.
+            if (!stage->HasLocalLayer(specInfo.layer)) {
                 break;
             }
 
@@ -1497,6 +1532,13 @@ UsdNamespaceEditor::_EditProcessor::_GatherPathBearingFieldEditsForStage(
             // Stop when we hit a spec originating from the root node
             if (specInfo.originatingNode.IsRootNode()) {
                 break;
+            }
+
+            // Skip if the spec is from a local variant, as we have handled 
+            // it above and it won't require a relocate.
+            if (specInfo.originatingNode.GetPath().StripAllVariantSelections() 
+                == specInfo.originatingNode.GetRootNode().GetPath()) {
+                continue;
             }
 
             SdfPath pathAtIntroduction = rIt->originatingNode.GetPathAtIntroduction();

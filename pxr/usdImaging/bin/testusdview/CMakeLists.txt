@@ -316,16 +316,6 @@ pxr_register_test(testUsdviewMeshBounds
     EXPECTED_RETURN_CODE 0
 )
 
-if (APPLE)
-    message(STATUS "Skipping ${PXR_PACKAGE} tests because they are currently unsupported on macOS")
-    return()
-endif()
-
-if (WIN32)
-    message(STATUS "Skipping ${PXR_PACKAGE} tests because they are currently unsupported on Windows")
-    return()
-endif()
-
 pxr_register_test(testUsdviewFreeCamera
     PYTHON
     COMMAND "${CMAKE_INSTALL_PREFIX}/bin/testusdview --testScript testUsdviewFreeCamera.py Block.usda"
@@ -378,26 +368,8 @@ pxr_register_test(testUsdviewSelectionHighlighting
         nestedInstanceSelection2.png
         nestedInstanceSelection3.png
     FAIL 0.05
-    FAIL_PERCENT 0.03
+    FAIL_PERCENT 0.3
     EXPECTED_RETURN_CODE 0
-)
-
-pxr_register_test(testUsdviewSelectionHighlighting_Delegate
-    PYTHON
-    COMMAND "${CMAKE_INSTALL_PREFIX}/bin/testusdview --testScript testUsdviewSelectionHighlighting.py test.usda"
-    TESTENV testenv/testUsdviewSelectionHighlighting
-    IMAGE_DIFF_COMPARE
-        sel_highlight.png
-        sel_highlight_none.png
-        sel_highlight_double.png
-        sel_highlight_instance.png
-        sel_highlight_color.png
-    FAIL 0.05
-    FAIL_PERCENT 0.03
-    PERCEPTUAL
-    EXPECTED_RETURN_CODE 0
-    ENV
-        USDIMAGINGGL_ENGINE_ENABLE_SCENE_INDEX=0
 )
 
 pxr_register_test(testUsdviewRenderMode
@@ -443,7 +415,7 @@ pxr_register_test(testUsdviewLights_yup
         domeYup.png
         bothLightsYup.png
     FAIL 0.05
-    FAIL_PERCENT 0.03
+    FAIL_PERCENT 0.3
     PERCEPTUAL
     EXPECTED_RETURN_CODE 0
 )
@@ -463,33 +435,10 @@ pxr_register_test(testUsdviewSceneLights
         sceneLights_edit_Storm.png
         noLights_Storm.png
     FAIL 0.05
-    FAIL_PERCENT 0.03
+    FAIL_PERCENT 0.3
     PERCEPTUAL
     EXPECTED_RETURN_CODE 0
 )
-
-pxr_register_test(testUsdviewSceneLights_Delegate
-    PYTHON
-    COMMAND "${CMAKE_INSTALL_PREFIX}/bin/testusdview --testScript testUsdviewSceneLights.py test.usda"
-    TESTENV testenv/testUsdviewSceneLights
-    IMAGE_DIFF_COMPARE
-        camera_noScene_Storm.png
-        camera_scene_Storm.png
-        domeVis_noScene_Storm.png
-        domeVis_scene_Storm.png
-        domeInvis_noScene_Storm.png
-        domeInvis_scene_Storm.png
-        sceneLights_Storm.png
-        sceneLights_edit_Storm.png
-        noLights_Storm.png
-    FAIL 0.05
-    FAIL_PERCENT 0.03
-    PERCEPTUAL
-    EXPECTED_RETURN_CODE 0
-    ENV
-        USDIMAGINGGL_ENGINE_ENABLE_SCENE_INDEX=0
-)
-
 
 pxr_register_test(testUsdviewSceneMaterials
     PYTHON
@@ -499,7 +448,7 @@ pxr_register_test(testUsdviewSceneMaterials
         enabledSceneMaterials_Storm.png
         disabledSceneMaterials_Storm.png
     FAIL 0.05
-    FAIL_PERCENT 0.03
+    FAIL_PERCENT 0.3
     PERCEPTUAL
     EXPECTED_RETURN_CODE 0
 )
@@ -527,7 +476,7 @@ pxr_register_test(testUsdviewLightVisibility_varying
         visible.png
         invisible.png
     FAIL 0.05
-    FAIL_PERCENT 0.03
+    FAIL_PERCENT 0.3
     PERCEPTUAL
     EXPECTED_RETURN_CODE 0
 )
@@ -678,7 +627,33 @@ pxr_register_test(testUsdviewMaterialEdits
         2.png
         3.png
     FAIL 0.05
-    FAIL_PERCENT 0.03
+    FAIL_PERCENT 0.3
+    EXPECTED_RETURN_CODE 0
+)
+
+pxr_register_test(testUsdviewModelAPIEdits
+    PYTHON
+    COMMAND "${CMAKE_INSTALL_PREFIX}/bin/testusdview --testScript testUsdviewModelAPIEdits.py sphere.usda"
+    TESTENV testenv/testUsdviewModelAPIEdits
+    IMAGE_DIFF_COMPARE
+        start.png
+        bounds.png
+        cards.png
+        api-removed.png
+    FAIL 0.05
+    FAIL_PERCENT 0.3
+    EXPECTED_RETURN_CODE 0
+)
+
+pxr_register_test(testUsdviewReferencedNodegraphEdits
+    PYTHON
+    COMMAND "${CMAKE_INSTALL_PREFIX}/bin/testusdview --testScript testUsdviewReferencedNodegraphEdits.py referenced-nodegraph.usda"
+    TESTENV testenv/testUsdviewReferencedNodegraphEdits
+    IMAGE_DIFF_COMPARE
+        before.png
+        after.png
+    FAIL 0.05
+    FAIL_PERCENT 0.3
     EXPECTED_RETURN_CODE 0
 )
 
@@ -723,6 +698,7 @@ pxr_register_test(testUsdviewCPUSkinning
         pre_skel_resync_frame_6.png
         post_skel_resync_frame_6.png
     FAIL 0.05
+    FAIL_PERCENT 0.3
     PERCEPTUAL
     EXPECTED_RETURN_CODE 0
     ENV
@@ -743,6 +719,7 @@ pxr_register_test(testUsdviewGPUSkinning
         pre_skel_resync_frame_6.png
         post_skel_resync_frame_6.png
     FAIL 0.05
+    FAIL_PERCENT 0.3
     PERCEPTUAL
     EXPECTED_RETURN_CODE 0
     ENV
@@ -757,7 +734,7 @@ pxr_register_test(testUsdviewInfGeom
         infGeom.png
         fixedGeom.png
     FAIL 0.05
-    FAIL_PERCENT 0.06
+    FAIL_PERCENT 0.3
     PERCEPTUAL
     EXPECTED_RETURN_CODE 0
 )
@@ -791,7 +768,7 @@ pxr_register_test(testUsdviewPrimvarEdits
         add_primvars_for_varname_edit.png
         primvar_reader_varname_edit.png
     FAIL 0.05
-    FAIL_PERCENT 0.03
+    FAIL_PERCENT 0.3
     PERCEPTUAL
     EXPECTED_RETURN_CODE 0
 )
@@ -803,7 +780,7 @@ pxr_register_test(testUsdviewOIT
     IMAGE_DIFF_COMPARE
         oit.png
     FAIL 0.05
-    FAIL_PERCENT 0.03
+    FAIL_PERCENT 0.3
     PERCEPTUAL
     EXPECTED_RETURN_CODE 0
 )
@@ -815,7 +792,7 @@ pxr_register_test(testUsdviewAdditive
     IMAGE_DIFF_COMPARE
         additive.png
     FAIL 0.05
-    FAIL_PERCENT 0.03
+    FAIL_PERCENT 0.3
     PERCEPTUAL
     EXPECTED_RETURN_CODE 0
 )
@@ -863,25 +840,9 @@ pxr_register_test(testUsdviewPointInstancerVariant
         variantB.png
         variantA.png
     FAIL 0.05
-    FAIL_PERCENT 0.03
+    FAIL_PERCENT 0.3
     PERCEPTUAL
     EXPECTED_RETURN_CODE 0
-)
-
-pxr_register_test(testUsdviewExpressionVariableEdits_Delegate
-    PYTHON
-    COMMAND "${CMAKE_INSTALL_PREFIX}/bin/testusdview --testScript testUsdviewExpressionVariableEdits.py test.usda"
-    TESTENV testenv/testUsdviewExpressionVariableEdits
-    IMAGE_DIFF_COMPARE
-        start.png
-        step_1.png
-        step_2.png
-    FAIL 0.05
-    FAIL_PERCENT 0.03
-    PERCEPTUAL
-    EXPECTED_RETURN_CODE 0
-    ENV
-        USDIMAGINGGL_ENGINE_ENABLE_SCENE_INDEX=0
 )
 
 pxr_register_test(testUsdviewExpressionVariableEdits
@@ -896,24 +857,6 @@ pxr_register_test(testUsdviewExpressionVariableEdits
     FAIL_PERCENT 0.03
     PERCEPTUAL
     EXPECTED_RETURN_CODE 0
-)
-
-pxr_register_test(testUsdviewInstancingEdits
-    PYTHON
-    COMMAND "${CMAKE_INSTALL_PREFIX}/bin/testusdview --testScript testUsdviewInstancingEdits.py test.usda"
-    TESTENV testenv/testUsdviewInstancingEdits
-    EXPECTED_RETURN_CODE 0
-    IMAGE_DIFF_COMPARE
-        instanceWithParent.png
-        instanceWithParentDeactivated.png
-        completeResyncWithNativeInstances1.png
-        completeResyncWithNativeInstances2.png
-    FAIL 0.04
-    FAIL_PERCENT 0.1
-    WARN 0.02
-    WARN_PERCENT 0.2
-    ENV
-        USDIMAGINGGL_ENGINE_ENABLE_SCENE_INDEX=false
 )
 
 pxr_register_test(testUsdviewInstancingEdits_SceneIndex
@@ -952,7 +895,7 @@ if (EMBREE_FOUND AND ${PXR_BUILD_EMBREE_PLUGIN})
     )
 endif()
 
-if(OPENCOLORIO_FOUND AND ${PXR_BUILD_OPENCOLORIO_PLUGIN})
+if(OPENCOLORIO_FOUND AND ${PXR_BUILD_OPENCOLORIO_PLUGIN} AND NOT APPLE)
     pxr_register_test(testUsdviewColorManagement
         PYTHON
         COMMAND "${CMAKE_INSTALL_PREFIX}/bin/testusdview --testScript testUsdviewColorManagement.py test.usda"

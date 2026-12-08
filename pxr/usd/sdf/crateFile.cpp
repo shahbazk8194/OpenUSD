@@ -43,6 +43,7 @@
 #include "pxr/base/tf/hash.h"
 #include "pxr/base/tf/mallocTag.h"
 #include "pxr/base/tf/ostreamMethods.h"
+#include "pxr/base/tf/preprocessorUtilsLite.h"
 #include "pxr/base/tf/pxrTslRobinMap/robin_set.h"
 #include "pxr/base/tf/registryManager.h"
 #include "pxr/base/tf/safeOutputFile.h"
@@ -57,6 +58,7 @@
 #include "pxr/base/vt/dictionary.h"
 #include "pxr/base/vt/value.h"
 #include "pxr/base/work/dispatcher.h"
+#include "pxr/base/work/isolatingDispatcher.h"
 #include "pxr/base/work/singularTask.h"
 #include "pxr/base/work/utils.h"
 #include "pxr/base/work/withScopedParallelism.h"
@@ -154,10 +156,17 @@ TF_REGISTRY_FUNCTION(TfType) {
     TfType::Define<Sdf_CrateFile::TimeSamples>();
 }
 
-#define OLDEST_SUPPORTED_VERSION "0.0.1" // versions prior are unsupported
+// The oldest file version this software supports.  Versions prior are
+// unsupported.  Overriding this may produce a build with known security risks.
+#ifndef PXR_USDC_OLDEST_SUPPORTED_VERSION
+#define PXR_USDC_OLDEST_SUPPORTED_VERSION 0.4.0
+#endif
+
+#define OLDEST_SUPPORTED_VERSION                        \
+    TF_PP_STRINGIZE(PXR_USDC_OLDEST_SUPPORTED_VERSION)
+
 #define OLDEST_CURRENT_VERSION   "0.8.0" // versions prior until
                                          // oldest-supported are deprecated
-
 #define DEFAULT_NEW_VERSION      "0.8.0" // default version for new files
 
 TF_DEFINE_ENV_SETTING(
@@ -382,6 +391,7 @@ using std::unordered_map;
 using std::vector;
 
 // Version history:
+// 0.16.0: Added support for GfDuration values.
 // 0.15.0: Added support for loopBoundaryTime-delimited spline extrapolation
 //         loops and GfTimeCode-native splines.
 // 0.14.0: Added support for ArrayEdits.
@@ -403,7 +413,7 @@ using std::vector;
 //         See _PathItemHeader_0_0_1.
 //  0.0.1: Initial release.
 constexpr uint8_t USDC_MAJOR = 0;
-constexpr uint8_t USDC_MINOR = 15;
+constexpr uint8_t USDC_MINOR = 16;
 constexpr uint8_t USDC_PATCH = 0;
 
 constexpr CrateFile::Version
@@ -965,7 +975,7 @@ private:
     // Queue of pending write operations.
     tbb::concurrent_queue<_WriteOp> _writeQueue;
 
-    WorkDispatcher _dispatcher;
+    WorkIsolatingDispatcher _dispatcher;
     WorkSingularTask _writeTask;
 };
 
@@ -1258,6 +1268,9 @@ public:
         else if constexpr (std::is_same_v<T, GfTimeCode>) {
             return GfTimeCode(Read<double>());
         }
+        else if constexpr (std::is_same_v<T, GfDuration>) {
+            return GfDuration(Read<double>());
+        }
         else if constexpr (std::is_same_v<T, SdfUnregisteredValue>) {
             VtValue val = Read<VtValue>();
             if (val.IsHolding<string>())
@@ -1513,9 +1526,16 @@ public:
             "crate version 0.9.0.");
         Write(tc.GetValue()); 
     }
+    void Write(GfDuration const &dur) { 
+        crate->_packCtx->RequestWriteVersionUpgrade(
+            Version(0, 16, 0),
+            "A duration or duration[] value type was detected which requires "
+            "crate version 0.16.0.");
+        Write(dur.GetValue()); 
+    }
     void Write(SdfPathExpression const &pathExpr) {
         crate->_packCtx->RequestWriteVersionUpgrade(
-            Version(0,10,0),
+            Version(0, 10, 0),
             "A pathExpression value type was detected which requires crate "
             "version 0.10.0.");
         Write(pathExpr.GetText());
@@ -1633,6 +1653,7 @@ public:
                 "A spline tangent algorithm was detected which requires crate"
                 " version 0.13.0.");
             break;
+
           case 3: // looped extrapolation with loopBoundaryTime set
                   // or GfTimeCode-native spline
             crate->_packCtx->RequestWriteVersionUpgrade(
@@ -1640,6 +1661,13 @@ public:
                 "A spline loopBoundaryTime parameter on looping extrapolation "
                 "or GfTimeCode-native spline was detected which requires "
                 "crate version 0.15.0.");
+            break;
+
+          case 4: // GfDuration valued spline.
+            crate->_packCtx->RequestWriteVersionUpgrade(
+                Version(0,16,0),
+                "A GfDuration spline was detected which requires "
+                "crate version 0.16.0.");
             break;
 
           default:
@@ -2277,6 +2305,17 @@ _ReadPossiblyCompressedArray(
         _ReadCompressedInts(reader, indexes.data(), indexes.size());
         auto o = odata;
         for (auto index: indexes) {
+            // The indexes come from the file, so check them.  We do so
+            // unconditionally, regardless of PXR_SAFETY_OVER_SPEED, since it's
+            // relatively inexpensive here.
+            if (ARCH_UNLIKELY(index >= lutSize)) {
+                TF_RUNTIME_ERROR("Corrupt data stream detected reading "
+                                 "compressed array in <%s>: lookup table "
+                                 "index %u out of range for table size %u",
+                                 reader.crate->GetAssetPath().c_str(),
+                                 index, lutSize);
+                return;
+            }
             *o++ = lut[index];
         }
     } else {
@@ -2348,15 +2387,16 @@ CrateFile::_MmapAsset(char const *assetPath, ArAssetSharedPtr const &asset)
     FILE *file; size_t offset;
     std::tie(file, offset) = asset->GetFileUnsafe();
     std::string errMsg;
-    auto mapping = _FileMapping(ArchMapFileReadOnly(file, &errMsg),
-                                offset, asset->GetSize());
-    if (!mapping.GetMapStart()) {
+
+    ArchConstFileMapping region = ArchMapFileReadOnlyRegion(
+        file, offset, asset->GetSize(), &errMsg);
+    if (!region) {
         TF_RUNTIME_ERROR("Couldn't map asset '%s'%s%s", assetPath,
                          !errMsg.empty() ? ": " : "",
                          errMsg.c_str());
-        mapping.Reset();
+        return _FileMapping();
     }
-    return mapping;
+    return _FileMapping(std::move(region), 0, asset->GetSize());
 }
 
 /* static */
@@ -2672,6 +2712,11 @@ CrateFile::~CrateFile()
 CrateFile::Packer
 CrateFile::StartPacking(string const &fileName)
 {
+    // If we have a backing asset, we are updating it in place: fileName must
+    // name that same asset.  Held ValueReps are byte offsets into it and are
+    // written back unchanged, and _PackingContext only rewrites the sections
+    // above _toc.GetMinimumSectionStart().  See the comment on
+    // Sdf_CrateDataImpl::SaveInPlace.
     auto out = ArGetResolver().OpenAssetForWrite(
         ArResolvedPath(fileName), 
         _assetPath.empty() ? 
@@ -3425,6 +3470,8 @@ CrateFile::_ReadStructuralSections(Reader reader, int64_t fileSize)
     TfErrorMark m;
     try {
         _boot = _ReadBootStrap(reader.src, fileSize);
+        // Reject unsupported versions before reading anything else.
+        if (m.IsClean()) _CheckFileVersion();
         if (m.IsClean()) _toc = _ReadTOC(reader, _boot);
         if (m.IsClean()) _PrefetchStructuralSections(reader);
         if (m.IsClean()) _ReadTokens(reader);
@@ -3439,35 +3486,6 @@ CrateFile::_ReadStructuralSections(Reader reader, int64_t fileSize)
         _specs.clear();
         _fieldSets.clear();
         _fields.clear();
-    }
-
-    const Version assetVersion(_boot.version);
-
-    // Disallow loading unsupported versions.
-    static Version oldestSupportedVersion =
-        Version::FromString(OLDEST_SUPPORTED_VERSION);
-    if (assetVersion < oldestSupportedVersion) {
-        TF_RUNTIME_ERROR(
-            "Cannot read asset @%s@ with obsolete version '%s'. The oldest "
-            "version this software supports is " OLDEST_SUPPORTED_VERSION ". "
-            "See the OpenUSD FAQ for information about handling obsolete "
-            "assets. https://openusd.org/release/usdfaq.html",
-            _assetPath.c_str(), assetVersion.AsFullString().c_str());
-        return;
-    }
-    
-    // Warn if the version is less than the deprecated version.
-    static Version oldestCurrentVersion =
-        Version::FromString(OLDEST_CURRENT_VERSION);
-    if (assetVersion < oldestCurrentVersion &&
-        TfGetEnvSetting(PXR_USDC_EMIT_DEPRECATION_WARNINGS)) {
-        TF_WARN(
-            "Asset @%s@ has deprecated version '%s'. Future versions of USD "
-            "will not be able to read it. See the OpenUSD FAQ for information "
-            "about handling deprecated assets. "
-            "https://openusd.org/release/usdfaq.html  Disable this warning by "
-            "setting PXR_USDC_EMIT_DEPRECATION_WARNINGS=0 in the environment.",
-            _assetPath.c_str(), assetVersion.AsFullString().c_str());
     }
 
     if constexpr (SafetyOverSpeed) {
@@ -3551,6 +3569,39 @@ CrateFile::_ReadBootStrap(ByteStream src, int64_t fileSize)
             b.tocOffset, fileSize);
     }
     return b;
+}
+
+void
+CrateFile::_CheckFileVersion() const
+{
+    const Version assetVersion(_boot.version);
+
+    // Disallow loading unsupported versions.
+    static Version oldestSupportedVersion =
+        Version::FromString(OLDEST_SUPPORTED_VERSION);
+    if (assetVersion < oldestSupportedVersion) {
+        TF_RUNTIME_ERROR(
+            "Cannot read asset @%s@ with obsolete version %s. The oldest "
+            "version this software supports is " OLDEST_SUPPORTED_VERSION ". "
+            "See the OpenUSD FAQ for information about handling obsolete "
+            "assets. https://openusd.org/release/usdfaq.html",
+            _assetPath.c_str(), assetVersion.AsFullString().c_str());
+        return;
+    }
+
+    // Warn if the version is less than the deprecated version.
+    static Version oldestCurrentVersion =
+        Version::FromString(OLDEST_CURRENT_VERSION);
+    if (assetVersion < oldestCurrentVersion &&
+        TfGetEnvSetting(PXR_USDC_EMIT_DEPRECATION_WARNINGS)) {
+        TF_WARN(
+            "Asset @%s@ has deprecated version %s. Future versions of USD "
+            "will not be able to read it. See the OpenUSD FAQ for information "
+            "about handling deprecated assets. "
+            "https://openusd.org/release/usdfaq.html  Disable this warning by "
+            "setting PXR_USDC_EMIT_DEPRECATION_WARNINGS=0 in the environment.",
+            _assetPath.c_str(), assetVersion.AsFullString().c_str());
+    }
 }
 
 template <class Reader>
@@ -3795,8 +3846,15 @@ CrateFile::_ReadTokens(Reader reader)
         charsEnd = chars.get() + uncompressedSize;
         RawDataPtr compressed(new char[compressedSize]);
         reader.ReadContiguous(compressed.get(), compressedSize);
-        TfFastCompression::DecompressFromBuffer(
-            compressed.get(), chars.get(), compressedSize, uncompressedSize);
+        // Require exactly uncompressedSize bytes.  Fewer would leave the tail
+        // of chars uninitialized, and valid LZ4 data can decompress to fewer
+        // bytes than claimed without any error.
+        if (TfFastCompression::DecompressFromBuffer(
+                compressed.get(), chars.get(), compressedSize,
+                uncompressedSize) != uncompressedSize) {
+            TF_RUNTIME_ERROR("Corrupt tokens section in crate file");
+            return;
+        }
     }
 
     // Check/ensure that we're null terminated.
@@ -3992,6 +4050,42 @@ CrateFile::_ReadCompressedPaths(Reader reader,
     // jumps.
     jumps.resize(numPaths);
     cr.Read(reader, jumps.data(), numPaths);
+
+    // Ensure the jumps table visits each index at most once.  If it visits an
+    // index more than once, concurrent tasks in _BuildDecompressedPathsImpl
+    // would data-race on the same SdfPath object in _paths, and a crafted
+    // table can make the number of visits grow exponentially.  This walks the
+    // indexes exactly as _BuildDecompressedPathsImpl does, but serially,
+    // deferring sibling subtrees to a stack instead of spawning tasks.  It
+    // also range checks every index _BuildDecompressedPathsImpl will visit.
+    if constexpr (SafetyOverSpeed) {
+        vector<bool> visited(numPaths);
+        vector<size_t> pendingSiblings { 0 };
+        while (!pendingSiblings.empty()) {
+            size_t curIndex = pendingSiblings.back();
+            pendingSiblings.pop_back();
+            bool hasChild = false, hasSibling = false;
+            do {
+                const size_t thisIndex = curIndex++;
+                if (thisIndex >= numPaths || visited[thisIndex]) {
+                    TF_RUNTIME_ERROR(
+                        "Corrupt paths jumps table in crate file "
+                        "(index:%zu %s)", thisIndex,
+                        thisIndex >= numPaths
+                        ? TfStringPrintf(">= %zu", numPaths).c_str()
+                        : "repeated");
+                    return;
+                }
+                visited[thisIndex] = true;
+                const int32_t jump = jumps[thisIndex];
+                hasChild = (jump > 0) || (jump == -1);
+                hasSibling = (jump >= 0);
+                if (hasChild && hasSibling) {
+                    pendingSiblings.push_back(thisIndex + jump);
+                }
+            } while (hasChild || hasSibling);
+        }
+    } // SafetyOverSpeed
 
     // Now build the paths.
     _BuildDecompressedPathsImpl(pathIndexes, elementTokenIndexes, jumps, 0,

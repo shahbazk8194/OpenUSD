@@ -7,8 +7,6 @@
 
 # pylint: disable=round-builtin
 
-from __future__ import division
-from __future__ import print_function
 
 from .qt import QtCore, QtGui, QtWidgets
 import os, time, sys, platform, math
@@ -211,6 +209,35 @@ def PrintWarning(title, description):
     print("WARNING: %s" % title, file=msg)
     print(description, file=msg)
     print("------------------------------------------------------------", file=msg)
+
+def SpawnUsdTool(name, paths, options=()):
+    """Spawns a USD tool in the background on the given paths, reporting any
+    failure to the user as a warning. Returns True if the tool was started.
+
+    Paths passed here may be derived from the content of an opened layer, so
+    they are forwarded as separate arguments rather than interpolated into a
+    command line. See pxr.UsdUtils.toolPaths.RunUsdBinary.
+    """
+    from pxr.UsdUtils.toolPaths import RunUsdBinary
+
+    # A path is only allowed if it can possibly identify something. Sdf reports
+    # an empty realPath for layers with no backing file, such as anonymous
+    # layers, and usdview substitutes 'unknown' when a muted layer's identifier
+    # cannot be resolved.
+    if not all(p and p != 'unknown' for p in paths):
+        PrintWarning("Cannot run %s" % name,
+                     "Invalid or unknown path provided.")
+        return False
+
+    print("Spawning %s %s" % (name, " ".join(paths)))
+
+    try:
+        RunUsdBinary(name, options=options, paths=paths)
+    except (RuntimeError, OSError) as e:
+        PrintWarning("Failed to run %s" % name, str(e))
+        return False
+
+    return True
 
 def GetValueAndDisplayString(prop, time):
     """If `prop` is a timeSampled Sdf.AttributeSpec, compute a string specifying
@@ -423,7 +450,7 @@ class LayerInfo(object):
         return ('    '*self._depth + 
             Sdf.Layer.GetDisplayNameFromIdentifier(self._identifier))
 
-def _AddLayerTree(stage, layerTree, depth=0):
+def _AddLayerTree(stage, layerTree, exprVars, depth=0):
 
     layers = [LayerInfo.FromLayer(
         layerTree.layer, stage, layerTree.offset, depth)]
@@ -442,6 +469,16 @@ def _AddLayerTree(stage, layerTree, depth=0):
     childTreeIter = iter(layerTree.childTrees)
     numMissingLayers = 0
     for subLayerPath in subLayerPaths:
+        # Evaluate expression sublayer paths as composition does, so they
+        # match the layers in the layer tree.
+        if Sdf.VariableExpression.IsExpression(subLayerPath):
+            subLayerPath = Sdf.VariableExpression(subLayerPath).Evaluate(
+                exprVars).value or ''
+            if not subLayerPath:
+                # Composition skips sublayers whose expression evaluates to
+                # an empty path or fails to evaluate.
+                numMissingLayers = numMissingLayers + 1
+                continue
         anchoredSubLayerPath = Sdf.ComputeAssetPathRelativeToLayer(
             layerTree.layer, subLayerPath)
         if stage.IsLayerMuted(anchoredSubLayerPath):
@@ -460,7 +497,7 @@ def _AddLayerTree(stage, layerTree, depth=0):
             # Otherwise we expect the unmuted sublayer to be the next child
             # tree in the layer stack tree so we recursively add it.
             layers.extend(_AddLayerTree(
-                stage, next(childTreeIter), depth=depth + 1))
+                stage, next(childTreeIter), exprVars, depth=depth + 1))
 
     # Since we're relying on the correspondence between the unmuted sublayer 
     # paths and the child layer stack trees, report an error if the total number
@@ -478,8 +515,10 @@ def GetRootLayerStackInfo(stage):
     primIndex = stage.GetPseudoRoot().GetPrimIndex()
     layerStack = primIndex.rootNode.layerStack
 
+    exprVars = layerStack.expressionVariables.GetVariables()
+
     with Ar.ResolverContextBinder(stage.GetPathResolverContext()):
-        return _AddLayerTree(stage, layerStack.layerTree)
+        return _AddLayerTree(stage, layerStack.layerTree, exprVars)
 
 def PrettyFormatSize(sz):
     k = 1024

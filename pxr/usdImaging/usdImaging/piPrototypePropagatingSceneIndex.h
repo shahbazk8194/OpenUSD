@@ -17,7 +17,7 @@ TF_DECLARE_REF_PTRS(UsdImagingPiPrototypePropagatingSceneIndex);
 
 namespace UsdImagingPiPrototypePropagatingSceneIndex_Impl
 {
-using _ContextSharedPtr = std::shared_ptr<struct _Context>;
+using _ContextSharedPtr = std::shared_ptr<class _Context>;
 using _InstancerObserverUniquePtr = std::unique_ptr<class _InstancerObserver>;
 }
 
@@ -353,7 +353,11 @@ class UsdImagingPiPrototypePropagatingSceneIndex final
 public:
     USDIMAGING_API
     static UsdImagingPiPrototypePropagatingSceneIndexRefPtr New(
-        HdSceneIndexBaseRefPtr const &inputSceneIndex);
+        const HdSceneIndexBaseRefPtr &inputSceneIndex,
+        const TfTokenVector &instancerDataSourceNames);
+
+    USDIMAGING_API
+    ~UsdImagingPiPrototypePropagatingSceneIndex() override;
 
     USDIMAGING_API
     HdSceneIndexPrim GetPrim(const SdfPath &primPath) const override;
@@ -369,7 +373,8 @@ public:
 
 private:
     UsdImagingPiPrototypePropagatingSceneIndex(
-        const HdSceneIndexBaseRefPtr &inputSceneIndex);
+        const HdSceneIndexBaseRefPtr &inputSceneIndex, 
+        const TfTokenVector &instancerDataSourceNames);
 
     friend class _MergingSceneIndexObserver;
     class _MergingSceneIndexObserver : public HdSceneIndexObserver
@@ -401,7 +406,7 @@ private:
     _MergingSceneIndexObserver _mergingSceneIndexObserver;
 
     UsdImagingPiPrototypePropagatingSceneIndex_Impl::
-    _InstancerObserverUniquePtr const _instancerObserver;
+    _InstancerObserverUniquePtr _instancerObserver;
 };
 
 PXR_NAMESPACE_CLOSE_SCOPE

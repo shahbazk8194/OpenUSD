@@ -465,6 +465,12 @@ HioOIIO_ExtractCustomMetadata(
 bool
 HioOIIO_Image::GetMetadata(TfToken const & key, VtValue * value) const
 {
+    // Expose tile dimensions under "tiles" to match EXR convention.
+    if (key == "tiles" && _imagespec.tile_width > 0 && _imagespec.tile_height > 0) {
+        *value = VtValue(GfVec2i(_imagespec.tile_width, _imagespec.tile_height));
+        return true;
+    }
+
     VtValue result = _FindAttribute(_imagespec, key.GetString());
     if (!result.IsEmpty()) {
         *value = result;
@@ -617,9 +623,11 @@ HioOIIO_Image::_OpenForReading(std::string const & filename, int subimage,
         return false;
     }
 
-    if (!imageInput->seek_subimage(subimage, mip, _imagespec)) {
+    if (!imageInput->seek_subimage(subimage, mip)) {
         return false;
     }
+
+    _imagespec = imageInput->spec();
 
     return true;
 }
@@ -687,8 +695,7 @@ HioOIIO_Image::ReadCropped(int const cropTop,
     }
 
     //// seek subimage
-    ImageSpec spec = imageInput->spec();
-    if (!imageInput->seek_subimage(_subimage, _miplevel, spec)){
+    if (!imageInput->seek_subimage(_subimage, _miplevel)){
         imageInput->close();
         TF_CODING_ERROR("Unable to seek subimage");
         return false;

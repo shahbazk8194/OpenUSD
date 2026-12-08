@@ -17,6 +17,7 @@ pxr_library(gf
         dualQuatd
         dualQuatf
         dualQuath
+        duration
         frustum
         gamma
         half
@@ -99,6 +100,7 @@ pxr_library(gf
         wrapDualQuatd.cpp
         wrapDualQuatf.cpp
         wrapDualQuath.cpp
+        wrapDuration.cpp
         wrapFrustum.cpp
         wrapGamma.cpp
         wrapHalf.cpp
@@ -131,6 +133,7 @@ pxr_library(gf
         wrapRotation.cpp
         wrapSize2.cpp
         wrapSize3.cpp
+        wrapTestPySpan.cpp
         wrapTimeCode.cpp
         wrapTraits.cpp
         wrapTransform.cpp
@@ -202,6 +205,7 @@ pxr_test_scripts(
     testenv/testGfColorPy.py
     testenv/testGfDecomposeRotation.py
     testenv/testGfDualQuaternion.py
+    testenv/testGfDuration.py
     testenv/testGfFrustum.py
     testenv/testGfGamma.py
     testenv/testGfHomogeneous.py
@@ -219,6 +223,7 @@ pxr_test_scripts(
     testenv/testGfRotation.py
     testenv/testGfSize.py
     testenv/testGfTimeCode.py
+    testenv/testGfPySpan.py
     testenv/testGfTraits.py
     testenv/testGfTransform.py
     testenv/testGfVec.py
@@ -243,12 +248,14 @@ pxr_register_test(testGfDualQuaternion
     PYTHON
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testGfDualQuaternion"
 )
-if (NOT APPLE)
-    pxr_register_test(testGfFrustum
-        PYTHON
-        COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testGfFrustum"
-    )
-endif()
+pxr_register_test(testGfDuration
+    PYTHON
+    COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testGfDuration"
+)
+pxr_register_test(testGfFrustum
+    PYTHON
+    COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testGfFrustum"
+)
 pxr_register_test(testGfGamma
     PYTHON
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testGfGamma"
@@ -318,6 +325,10 @@ pxr_register_test(testGfSize
 pxr_register_test(testGfTimeCode
     PYTHON
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testGfTimeCode"
+)
+pxr_register_test(testGfPySpan
+    PYTHON
+    COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testGfPySpan"
 )
 pxr_register_test(testGfTraits
     PYTHON

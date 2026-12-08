@@ -113,8 +113,9 @@ set(PXR_PYTHON_INSTALL_DIR ""
     CACHE
     STRING
     "Directory for installing Python bindings (relative to \
-    CMAKE_INSTALL_PREFIX or absolute). Defaults to the Python \
-    site-packages directory."
+    CMAKE_INSTALL_PREFIX or absolute). If unspecified, defaults to \
+    'lib/pythonX.Y/site-packages' on Linux and MacOS and 'Lib\\site-packages' \
+    on Windows."
 )
 
 set(PXR_OVERRIDE_PLUGINPATH_NAME ""
@@ -238,11 +239,6 @@ if (${PXR_BUILD_EMBREE_PLUGIN})
     if (NOT ${PXR_BUILD_IMAGING})
         message(STATUS
             "Setting PXR_BUILD_EMBREE_PLUGIN=OFF because PXR_BUILD_IMAGING=OFF")
-        set(PXR_BUILD_EMBREE_PLUGIN "OFF" CACHE BOOL "" FORCE)
-    elseif (NOT ${PXR_BUILD_GPU_SUPPORT})
-        message(STATUS
-            "Setting PXR_BUILD_EMBREE_PLUGIN=OFF because "
-            "PXR_BUILD_GPU_SUPPORT=OFF")
         set(PXR_BUILD_EMBREE_PLUGIN "OFF" CACHE BOOL "" FORCE)
     endif()
 endif()

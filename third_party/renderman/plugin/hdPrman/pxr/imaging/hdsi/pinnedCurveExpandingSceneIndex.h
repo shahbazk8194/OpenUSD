@@ -1,34 +1,16 @@
 //
 // Copyright 2022 Pixar
 //
-// Licensed under the Apache License, Version 2.0 (the "Apache License")
-// with the following modification; you may not use this file except in
-// compliance with the Apache License and the following modification to it:
-// Section 6. Trademarks. is deleted and replaced with:
+// Licensed under the terms set forth in the LICENSE.txt file available at
+// https://openusd.org/license.
 //
-// 6. Trademarks. This License does not grant permission to use the trade
-//    names, trademarks, service marks, or product names of the Licensor
-//    and its affiliates, except as required to comply with Section 4(c) of
-//    the License and to reproduce the content of the NOTICE file.
-//
-// You may obtain a copy of the Apache License at
-//
-//     http://www.apache.org/licenses/LICEN SE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the Apache License with the above modification is
-// distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied. See the Apache License for the specific
-// language governing permissions and limitations under the Apache License.
-//
-#ifndef EXT_RMANPKG_25_0_PLUGIN_RENDERMAN_PLUGIN_HD_PRMAN_PXR_IMAGING_HDSI_PINNED_CURVE_EXPANDING_SCENE_INDEX_H
-#define EXT_RMANPKG_25_0_PLUGIN_RENDERMAN_PLUGIN_HD_PRMAN_PXR_IMAGING_HDSI_PINNED_CURVE_EXPANDING_SCENE_INDEX_H
+#ifndef EXT_RMANPKG_PLUGIN_RENDERMAN_PLUGIN_HD_PRMAN_PXR_IMAGING_HDSI_PINNED_CURVE_EXPANDING_SCENE_INDEX_H
+#define EXT_RMANPKG_PLUGIN_RENDERMAN_PLUGIN_HD_PRMAN_PXR_IMAGING_HDSI_PINNED_CURVE_EXPANDING_SCENE_INDEX_H
 
-// XXX: Delete this file after hdPrman drops support for USD versions
-// older than 22.11.
+// XXX: Delete this file after hdPrman drops support for HD_API_VERSION versions  older than 96.
 
-#include "pxr/pxr.h" // PXR_VERSION
-#if PXR_VERSION >= 2211
+#include "pxr/imaging/hd/version.h"
+#if HD_API_VERSION >= 96
 #include <pxr/imaging/hdsi/pinnedCurveExpandingSceneIndex.h> // IWYU pragma: export
 #else
 
@@ -36,9 +18,9 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-TF_DECLARE_WEAK_AND_REF_PTRS(HdsiPinnedCurveExpandingSceneIndex);
+TF_DECLARE_WEAK_AND_REF_PTRS(HdPrmanPinnedCurveExpandingSceneIndex);
 
-/// \class HdsiPinnedCurveExpandingSceneIndex
+/// \class HdPrmanPinnedCurveExpandingSceneIndex
 ///
 /// Pinned curves are a special case of non-periodic cubic curves (relevant only
 /// for BSpline and CatmullRom basis) where the authored intent is for each
@@ -59,11 +41,11 @@ TF_DECLARE_WEAK_AND_REF_PTRS(HdsiPinnedCurveExpandingSceneIndex);
 /// \note This scene index does not convert indexed curves (i.e., with authored
 ///       curve indices) into non-indexed curves.
 ///
-class HdsiPinnedCurveExpandingSceneIndex :
+class HdPrmanPinnedCurveExpandingSceneIndex :
     public HdSingleInputFilteringSceneIndexBase
 {
 public:
-    static HdsiPinnedCurveExpandingSceneIndexRefPtr
+    static HdPrmanPinnedCurveExpandingSceneIndexRefPtr
     New(const HdSceneIndexBaseRefPtr &inputSceneIndex);
 
     HdSceneIndexPrim GetPrim(const SdfPath &primPath) const override final;
@@ -83,13 +65,13 @@ protected:
         const HdSceneIndexBase &sender,
         const HdSceneIndexObserver::DirtiedPrimEntries &entries) override final;
 
-    HdsiPinnedCurveExpandingSceneIndex(
+    HdPrmanPinnedCurveExpandingSceneIndex(
         const HdSceneIndexBaseRefPtr &inputSceneIndex);
 
 };
 
 PXR_NAMESPACE_CLOSE_SCOPE
 
-#endif // PXR_VERSION >= 2211
+#endif // HD_API_VERSION >= 96
 
-#endif //EXT_RMANPKG_25_0_PLUGIN_RENDERMAN_PLUGIN_HD_PRMAN_PXR_IMAGING_HDSI_PINNED_CURVE_EXPANDING_SCENE_INDEX_H
+#endif //EXT_RMANPKG_PLUGIN_RENDERMAN_PLUGIN_HD_PRMAN_PXR_IMAGING_HDSI_PINNED_CURVE_EXPANDING_SCENE_INDEX_H

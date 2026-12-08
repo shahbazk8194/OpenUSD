@@ -7,8 +7,6 @@
 
 # pylint: disable=round-builtin
 
-from __future__ import division
-from __future__ import print_function
 
 # Qt Components
 from .qt import QtCore, QtGui, QtWidgets, QtActionWidgets
@@ -22,7 +20,7 @@ from functools import cmp_to_key
 
 # Usd Library Components
 from pxr import Usd, UsdGeom, UsdShade, UsdUtils, UsdImagingGL, Glf, Sdf, Tf, Ar
-from pxr import UsdAppUtils
+from pxr import UsdAppUtils, UsdUI
 from pxr.UsdAppUtils.complexityArgs import RefinementComplexities
 from pxr.UsdUtils.constantsGroup import ConstantsGroup
 
@@ -1338,11 +1336,6 @@ class AppController(QtCore.QObject):
         self.realEndTimeCode = None
 
         self.framesPerSecond = self._dataModel.stage.GetFramesPerSecond()
-        if self.framesPerSecond < 1:
-            err = ("Error: Invalid value for field framesPerSecond of %.2f. Using default value of 24 \n" % self.framesPerSecond)
-            sys.stderr.write(err)
-            self.statusMessage(err)
-            self.framesPerSecond = 24.0
 
         if not resetStageDataOnly:
             self.step = self._dataModel.stage.GetTimeCodesPerSecond() / self.framesPerSecond
@@ -2265,20 +2258,13 @@ class AppController(QtCore.QObject):
             matchLambda = lambda x: pattern in x.casefold()
 
         if useDisplayName:
-            # typically we would check prim.HasAuthoredDisplayName()
-            # rather than getting the display name and checking
-            # against the empty string, but HasAuthoredDisplayName
-            # does about the same amount of work of GetDisplayName
-            # so we'd be paying twice the price for each prim
-            # search, which on large scenes would be a big performance
-            # hit, so we do it this way instead
-            displayName = self._normalize_unicode(prim.GetDisplayName())
+            uiHints = UsdUI.ObjectHints(prim)
+            displayName = uiHints.GetDisplayName()
             if displayName:
-                return matchLambda(displayName)
-            else:
-                return matchLambda(self._normalize_unicode(prim.GetName()))
-        else:
-            return matchLambda(self._normalize_unicode(prim.GetName()))
+                return matchLambda(self._normalize_unicode(displayName))
+
+        # no displayName found (or not consulted), so use prim's true name
+        return matchLambda(self._normalize_unicode(prim.GetName()))
 
 
     def _findPrims(self, pattern, useRegex=True):
@@ -3028,8 +3014,6 @@ class AppController(QtCore.QObject):
 
         try:
             self._dataModel.stage.Reload()
-            # Seems like a good time to clear the texture registry
-            Glf.TextureRegistry.Reset()
             # reset timeline, and playback settings from stage metadata
             self._reloadFixedUI(resetStageDataOnly=True)
         except Exception as err:
@@ -4967,7 +4951,7 @@ class AppController(QtCore.QObject):
             for item in self.getSelectedItems():
                 if item.prim.IsPseudoRoot():
                     print("WARNING: Cannot change activation of pseudoroot.")
-                elif item.isInPrototype:
+                elif item.prim.IsInPrototype():
                     print("WARNING: The prim <" + str(item.prim.GetPrimPath()) +
                         "> is in a prototype. Cannot change activation.")
                 else:
@@ -5314,6 +5298,7 @@ class AppController(QtCore.QObject):
 
     def _viewSettingChanged(self):
         self._refreshViewMenubar()
+        self._resolveCameraFraming()
         self._displayPurposeChanged()
         self._HUDInfoChanged()
 
@@ -5493,6 +5478,12 @@ class AppController(QtCore.QObject):
             action.setChecked(
                 str(action.text())
                 == self._dataModel.viewSettings.highlightColorName)
+
+    def _resolveCameraFraming(self):
+        # Resolve the camera in case the computed camera
+        # is needed before the next repaint is executed.
+        if self._stageView:
+            self._stageView.resolveCamera()
 
     def _displayPurposeChanged(self):
         self._updatePropertyView()

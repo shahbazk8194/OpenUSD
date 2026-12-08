@@ -112,7 +112,8 @@ class SdfAssetPath;
 /// So to set an attribute to the value "rightHanded", use UsdLuxTokens->rightHanded
 /// as the value.
 ///
-class UsdLuxLightAPI : public UsdAPISchemaBase
+class USDLUX_API_TYPE UsdLuxLightAPI
+    : public UsdAPISchemaBase
 {
 public:
     /// Compile time constant representing what kind of schema this class is.
@@ -231,12 +232,12 @@ public:
     /// The default shaderId for the intrinsic UsdLux lights (RectLight, 
     /// DistantLight, etc.) are set to default to the light's type name. For 
     /// each intrinsic UsdLux light, we will always register an SdrShaderNode in
-    /// the SdrRegistry, with the identifier matching the type name and the 
-    /// source type "USD", that corresponds to the light's inputs.
+    /// the SdrRegistry, with the identifier matching the type name and the
+    /// shading system "USD", that corresponds to the light's inputs.
     /// \see GetShaderId
     /// \see GetShaderIdAttrForRenderContext
     /// \see SdrRegistry::GetShaderNodeByIdentifier
-    /// \see SdrRegistry::GetShaderNodeByIdentifierAndType
+    /// \see SdrRegistry::GetShaderNodeByIdentifierAndSystem
     /// 
     ///
     /// | ||

@@ -346,6 +346,77 @@ TestTruncateSpecificCases()
                                  oscInterval, oscInterval, 1e-10)) {
         return false;
     }
+
+    TsSpline splineReset;
+    splineReset.SetPreExtrapolation(TsExtrapLoopReset);
+    splineReset.SetPostExtrapolation(TsExtrapLoopReset);
+    {
+        TsKnot k1, k2, k3;
+        k1.SetTime(0);
+        k1.SetValue(0.0);
+        k1.SetPreTanWidth(2.0);
+        k1.SetPostTanWidth(2.0);
+        k1.SetNextInterpolation(TsInterpCurve);
+        k2.SetTime(5);
+        k2.SetValue(3.0);
+        k2.SetPreTanWidth(2.0);
+        k2.SetPostTanWidth(2.0);
+        k2.SetNextInterpolation(TsInterpCurve);
+        k3.SetTime(10);
+        k3.SetValue(0.0);
+        k3.SetPreTanWidth(2.0);
+        k3.SetPostTanWidth(2.0);
+        k3.SetNextInterpolation(TsInterpCurve);
+        splineReset.SetKnots({k1, k2, k3});
+    }
+    const GfInterval resetInterval(-inf, 11, OPEN, OPEN);
+    const TsSpline truncReset = splineReset.GetTruncated(resetInterval);
+    const GfInterval checkInterval(-100, 11, OPEN, OPEN);
+    if (!VerifySplineEquivalence(testId, "splineReset", splineReset,
+                                 truncReset, resetInterval, checkInterval,
+                                 1e-10)) {
+        return false;
+    }
+
+    TsSpline splineLinear;
+    splineLinear.SetPreExtrapolation(TsExtrapLinear);
+    splineLinear.SetPostExtrapolation(TsExtrapLinear);
+    {
+        TsKnot k1, k2;
+        k1.SetTime(0);
+        k1.SetValue(0.0);
+        k1.SetNextInterpolation(TsInterpLinear);
+        k2.SetTime(10);
+        k2.SetValue(10.0);
+        k2.SetNextInterpolation(TsInterpLinear);
+        splineLinear.SetKnots({k1, k2});
+    }
+
+    const std::vector<GfInterval> linearIntervals = {
+        {12, 20, CLOSED, OPEN},
+        {10, 20, CLOSED, OPEN},
+        {-20, -2, CLOSED, OPEN},
+        {-20, 0, CLOSED, OPEN},
+        {12, +inf, CLOSED, OPEN},
+        {-inf, -2, OPEN, OPEN},
+    };
+    for (const GfInterval& truncInterval : linearIntervals) {
+        const TsSpline truncated = splineLinear.GetTruncated(truncInterval);
+
+        GfInterval linearCheck = truncInterval;
+        if (!linearCheck.IsMinFinite()) {
+            linearCheck.SetMin(linearCheck.GetMax() - 100, CLOSED);
+        }
+        if (!linearCheck.IsMaxFinite()) {
+            linearCheck.SetMax(linearCheck.GetMin() + 100, OPEN);
+        }
+        if (!VerifySplineEquivalence(testId, "splineLinear", splineLinear,
+                                     truncated, truncInterval, linearCheck,
+                                     1e-10)) {
+            return false;
+        }
+    }
+
     return true;
 }
 
@@ -558,6 +629,84 @@ bool TestGetTimeScaled()
 
         TF_AXIOM(TsKnotMap({k3, k2, k1}) == tNegScaled.GetKnots());
     }
+
+    const TsSpline durSpline = GetTestSpline<GfDuration>();
+    const TsExtrapolation durPreExtrap = durSpline.GetPreExtrapolation();
+    const TsExtrapolation durPostExtrap = durSpline.GetPostExtrapolation();
+
+    // Check positive scale and offset of GfDuration spline
+    const TsSpline durScaled = durSpline.GetTimeScaled(scaleFactor,
+                                                       scaleOffset);
+    {
+        // Check scaled extrapolation
+        const TsExtrapolation pre = durScaled.GetPreExtrapolation();
+        const TsExtrapolation post = durScaled.GetPostExtrapolation();
+        TF_AXIOM(pre == durPreExtrap);
+        TF_AXIOM(post.mode == durPostExtrap.mode);
+        TF_AXIOM(post.loopBoundaryTime.value() ==
+                 durPostExtrap.loopBoundaryTime.value()
+                 * scaleFactor + scaleOffset);
+    }
+    {
+        // Check knots
+        TsKnotMap expectedKnots;
+        for (const TsKnot& durKnot : durSpline.GetKnots()) {
+            TsKnot expected = durKnot;
+            expected.SetTime(durKnot.GetTime() * scaleFactor + scaleOffset);
+            expected.SetPreTanWidth(durKnot.GetPreTanWidth() * scaleFactor);
+            expected.SetPostTanWidth(durKnot.GetPostTanWidth() * scaleFactor);
+
+            GfDuration value;
+            TF_AXIOM(durKnot.GetValue(&value));
+            expected.SetValue(value * scaleFactor);
+            if (durKnot.IsDualValued()) {
+                TF_AXIOM(durKnot.GetPreValue(&value));
+                expected.SetPreValue(value * scaleFactor);
+            }
+
+            expectedKnots.insert(expected);
+        }
+        TF_AXIOM(expectedKnots == durScaled.GetKnots());
+    }
+
+    // Check negative scale and offset of GfDuration spline
+    const TsSpline durNegScaled = durSpline.GetTimeScaled(-scaleFactor,
+                                                      scaleOffset);
+    {
+        // Check negative scaled extrapolation
+        const TsExtrapolation pre = durNegScaled.GetPreExtrapolation();
+        const TsExtrapolation post = durNegScaled.GetPostExtrapolation();
+        TF_AXIOM(pre.mode == durPostExtrap.mode);
+        TF_AXIOM(pre.loopBoundaryTime.value() ==
+                 durPostExtrap.loopBoundaryTime.value()
+                 * (-scaleFactor) + scaleOffset);
+        TF_AXIOM(post == durPreExtrap);
+    }
+    {
+        // Build expected knots and check them
+        const TfType t = Ts_GetType<GfDuration>();
+        TsKnot k1(t);
+        TsKnot k2(t);
+        TsKnot k3(t);
+
+        k3.SetTime(4.0 * (-scaleFactor) + scaleOffset);
+        k3.SetValue(GfDuration(2.0 * (-scaleFactor)));
+        k3.SetNextInterpolation(TsInterpLinear);
+
+        k2.SetTime(2.0 * (-scaleFactor) + scaleOffset);
+        k2.SetValue(GfDuration(3.0 * (-scaleFactor)));
+        k2.SetPreValue(GfDuration(4.0 * (-scaleFactor)));
+        k2.SetPostTanWidth(0.5 * scaleFactor);
+        k2.SetPostTanSlope(GfDuration(-0.5));
+        k2.SetNextInterpolation(TsInterpCurve);
+
+        k1.SetTime(scaleOffset);
+        k1.SetValue(GfDuration(2.0 * (-scaleFactor)));
+        k1.SetPreTanWidth(0.25 * scaleFactor);
+        k1.SetPreTanSlope(GfDuration(+0.5));
+
+        TF_AXIOM(TsKnotMap({k3, k2, k1}) == durNegScaled.GetKnots());
+    }
     return true;
 }
 
@@ -636,6 +785,22 @@ bool TestConcatenate()
         i++;
         it++;
     }
+
+    // Check that loopBoundaryTime is set for looping extrapolation so that
+    // concatenating additional knots doesn't change the originally looped
+    // region.
+    TsSpline s1Looped = s1;
+    s1Looped.SetPreExtrapolation(TsExtrapLoopReset);
+    TsSpline s3Looped = s3;
+    s3Looped.SetPostExtrapolation(TsExtrapLoopReset);
+
+    const TsSpline resultLooped = TsSpline::Concatenate({s1Looped, s3Looped});
+    TF_AXIOM(resultLooped.GetPreExtrapolation().mode == TsExtrapLoopReset);
+    TF_AXIOM(resultLooped.GetPreExtrapolation().loopBoundaryTime.value()
+             == 3.0);
+    TF_AXIOM(resultLooped.GetPostExtrapolation().mode == TsExtrapLoopReset);
+    TF_AXIOM(resultLooped.GetPostExtrapolation().loopBoundaryTime.value()
+             == 3.0);
 
     return true;
 }

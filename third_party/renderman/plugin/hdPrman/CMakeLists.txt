@@ -36,15 +36,24 @@ elseif(APPLE)
     set( CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -undefined dynamic_lookup -headerpad_max_install_names" )
 endif()
 
+if(PXR_VERSION AND PXR_VERSION LESS 2508)
+    list(APPEND optionalLibs ndr)
+endif()
+
 set(optionalIncludeDirs "")
 set(optionalPublicClasses "")
 if (${PXR_ENABLE_MATERIALX_SUPPORT})
     list(APPEND optionalLibs
         MaterialXCore
         MaterialXFormat
-        MaterialXGenShader
+        MaterialXGenGlsl
         MaterialXGenOsl
+        MaterialXGenShader
         MaterialXRender
+        MaterialXRenderGlsl
+        MaterialXRenderHw
+        MaterialXRenderOsl
+        usdMtlx
         hdMtlx
     )
     list(APPEND optionalPublicClasses 
@@ -68,23 +77,62 @@ if (${PXR_ENABLE_OPENVDB_SUPPORT})
     list(APPEND optionalLibs hioOpenVDB)
 endif()
 
+# Riley Schemas require hd/containerSchema.h (USD > 23.11)
+# Remove this guard once USD <= 23.11 is no longer supported
+if(PXR_VERSION AND PXR_VERSION GREATER 2311)
+    list(APPEND optionalPublicClasses
+        rileyCameraSchema
+        rileyClippingPlaneSchema
+        rileyCoordinateSystemSchema
+        rileyDisplacementSchema
+        rileyDisplayFilterSchema
+        rileyDisplaySchema
+        rileyEnergyFilterSchema
+        rileyGeometryInstanceSchema
+        rileyGeometryPrototypeSchema
+        rileyGlobalsSchema
+        rileyIntegratorSchema
+        rileyLightInstanceSchema
+        rileyLightShaderSchema
+        rileyMaterialSchema
+        rileyParamSchema
+        rileyParamListSchema
+        rileyPrimvarSchema
+        rileyPrimvarListSchema
+        rileyRenderOutputSchema
+        rileyRenderTargetSchema
+        rileyRenderViewSchema
+        rileySampleFilterSchema
+        rileyShadingNodeSchema
+    )
+endif()
+
 pxr_plugin(${PXR_PACKAGE}
     LIBRARIES
         ar
         arch
+        cameraUtil
         js
         plug
+        pxOsd
+        sdf
+        sdr
         tf
+        trace
         vt
         gf
         hd
         hdGp
         hdsi
+        hf
         hio
         TBB::tbb
         usdRi
+        usdImaging
+        usdLux
         usdVol
         usdVolImaging
+        work
         ${optionalLibs}
 
     INCLUDE_DIRS
@@ -123,29 +171,7 @@ pxr_plugin(${PXR_PACKAGE}
         renderDelegate
         renderSettings
         renderTerminalOutputInvalidatingSceneIndexPlugin
-        rileyCameraSchema
-        rileyClippingPlaneSchema
-        rileyCoordinateSystemSchema
-        rileyDisplacementSchema
-        rileyDisplayFilterSchema
-        rileyEnergyFilterSchema
-        rileyDisplaySchema
-        rileyGeometryInstanceSchema
-        rileyGeometryPrototypeSchema
-        rileyGlobalsSchema
-        rileyIntegratorSchema
-        rileyLightInstanceSchema
-        rileyLightShaderSchema
-        rileyMaterialSchema
-        rileyParamSchema
-        rileyParamListSchema
-        rileyPrimvarSchema
-        rileyPrimvarListSchema
-        rileyRenderOutputSchema
-        rileyRenderTargetSchema
-        rileyRenderViewSchema
-        rileySampleFilterSchema
-        rileyShadingNodeSchema
+        renderTerminalTimeSamplingSceneIndexPlugin
         renderingColorSpaceSceneIndexPlugin
         rixStrings
         sampleFilter
@@ -161,6 +187,7 @@ pxr_plugin(${PXR_PACKAGE}
         cameraContext
         debugUtil
         extComputationPrimvarPruningSceneIndexPlugin
+        fallbackMaterialsSceneIndexPlugin
         framebuffer
         idSceneIndexPlugin
         implicitSurfaceSceneIndexPlugin
@@ -168,15 +195,20 @@ pxr_plugin(${PXR_PACKAGE}
         motionBlurSceneIndexPlugin
         particleFieldConversionSceneIndexPlugin
         pinnedCurveExpandingSceneIndexPlugin
+        pxr/imaging/hdsi/pinnedCurveExpandingSceneIndex
         previewSurfacePrimvarsSceneIndexPlugin
+        relationshipPathVectorConvertingSceneIndexPlugin
         renderBuffer
         renderParam
         renderPass
         renderPassPruneSceneIndexPlugin
+        renderPassSceneIndex
+        renderPassSceneIndexPlugin
         renderPassVisibilityAndMatteSceneIndexPlugin
         renderSettingsFilteringSceneIndexPlugin
         renderViewContext
         resourceRegistry
+        retesselationSceneIndexPlugin
         rileyCameraPrim
         rileyConversionSceneIndex
         rileyCoordinateSystemPrim
@@ -203,10 +235,12 @@ pxr_plugin(${PXR_PACKAGE}
         rileyTypes
         sceneIndexObserverApi
         statsListener
+        statsMetrics
         worldOffsetSceneIndexPlugin
         updateObjectSettingsSceneIndex
         updateObjectSettingsSceneIndexPlugin
         utils
+        pxr/imaging/hdsi/velocityMotionResolvingSceneIndex
         velocityMotionResolvingSceneIndexPlugin
         virtualStructResolvingSceneIndex
 
@@ -217,8 +251,6 @@ pxr_plugin(${PXR_PACKAGE}
 
     PRIVATE_HEADERS
         prmanArchDefs.h
-        pxr/base/vt/typeHeaders.h # polyfill until USD 22.08
-        pxr/base/vt/visitValue.h  # polyfill until USD 22.11
         rileyIds.h
         virtualStructConditionalGrammar.tab.h
 
@@ -237,15 +269,28 @@ pxr_plugin(${PXR_PACKAGE}
 )
 
 # Include paths to hdPrman headers within hdPrman itself look like
-# #include "hdPrman/...", so we need to add include/pxr/imaging
-# to the include paths for this library. We use PROJECT_BINARY_DIR
-# to include headers out of the build directory, which is what
-# normally happens in the USD build.
+# #include "hdPrman/...", so we need to augment the include paths for this library.
 if(TARGET hdPrman)
     target_include_directories(${PXR_PACKAGE}
         PRIVATE
-            "${PROJECT_BINARY_DIR}/include/pxr/imaging"
+            "${PROJECT_SOURCE_DIR}/third_party/renderman/plugin"
     )
+
+    # Add the project source directory to the front of the include search path
+    # so that the "#include <pxr/base/vt/visitValue.h>" in the polyfill finds
+    # the "real" header. This can be removed along with the polyfill -- see
+    # comments at the top of the file.
+    target_include_directories(${PXR_PACKAGE}
+        BEFORE
+        PRIVATE "${PROJECT_SOURCE_DIR}"
+    )
+    if(WIN32)
+        target_compile_definitions(${PXR_PACKAGE} PRIVATE _WIN32)
+    elseif(APPLE)
+        target_compile_definitions(${PXR_PACKAGE} PRIVATE OSX)
+    elseif(UNIX)
+        target_compile_definitions(${PXR_PACKAGE} PRIVATE LINUX)
+    endif()
 endif()
 
 if(WIN32 AND NOT BUILD_SHARED_LIBS)
@@ -260,6 +305,7 @@ else()
             usd
             usdImaging
             usdRender
+            usdRiPxrImaging
             ${PXRCORE_LIBRARY}
             ${PRMAN_LIBRARY}
         CPPFILES

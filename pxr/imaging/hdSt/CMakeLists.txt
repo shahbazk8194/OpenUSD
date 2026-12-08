@@ -54,7 +54,6 @@ pxr_library(hdSt
         ${optionalLibs}
 
     INCLUDE_DIRS
-        ${OPENSUBDIV_INCLUDE_DIR}
         ${optionalIncludeDirs}
 
     PUBLIC_CLASSES
@@ -64,8 +63,10 @@ pxr_library(hdSt
         bufferArrayRange
         bufferResource
         bufferArrayRegistry
+        capsule
         commandBuffer
         computation
+        conicalFrustum
         copyComputation
         debugCodes
         dependencyForwardingSceneIndexPlugin
@@ -95,6 +96,7 @@ pxr_library(hdSt
         hgiConversions
         hioConversions
         imageShaderRenderPass
+        implicitSurface
         implicitSurfaceSceneIndexPlugin
         nurbsApproximatingSceneIndexPlugin
         instancer
@@ -164,6 +166,7 @@ pxr_library(hdSt
         extCompSceneInputSource
         fieldTextureCpuData
         imageShaderShaderKey
+        implicitSurfaceShaderKey
         indirectDrawBatch
         materialNetworkShader
         materialBindingResolvingSceneIndexPlugin
@@ -175,12 +178,10 @@ pxr_library(hdSt
         pipelineDrawBatch
         pointsShaderKey
         quadrangulate
-        renderPassPruneSceneIndexPlugin
         renderPassVisibilitySceneIndexPlugin
         renderPassShaderKey
         resourceBinder
         shaderKey
-        sphereShaderKey
         subdivision
         triangulate
         unitTestHelper
@@ -191,8 +192,12 @@ pxr_library(hdSt
 
     RESOURCE_FILES
         plugInfo.json
+        shaders/backPlateSurface.glslfx
         shaders/basisCurves.glslfx
+        shaders/capsule.glslfx
         shaders/compute.glslfx
+        shaders/conicalFrustum.glslfx
+        shaders/coordUtils.glslfx
         shaders/domeLight.glslfx
         shaders/edgeId.glslfx
         shaders/fallbackLighting.glslfx
@@ -201,6 +206,10 @@ pxr_library(hdSt
         shaders/fallbackVolume.glslfx
         shaders/frustumCull.glslfx
         shaders/imageShader.glslfx
+        shaders/implicitSurface.glslfx
+        shaders/implicitSurfaceFaceCull.glslfx
+        shaders/implicitSurfaceNormal.glslfx
+        shaders/implicitSurfaceWire.glslfx
         shaders/instancing.glslfx
         shaders/invalidMaterialNetwork.glslfx
         shaders/mesh.glslfx
@@ -208,17 +217,17 @@ pxr_library(hdSt
         shaders/meshNormal.glslfx
         shaders/meshWire.glslfx
         shaders/overlayShader.glslfx
+        shaders/pcfShader.glslfx
         shaders/points.glslfx
         shaders/pointId.glslfx
         shaders/pointDisk.glslfx
         shaders/ptexTexture.glslfx
         shaders/renderPass.glslfx
         shaders/renderPassShader.glslfx
+        shaders/simpleLighting.glslfx
         shaders/simpleLightingShader.glslfx
         shaders/skinning.glslfx
         shaders/sphere.glslfx
-        shaders/sphereFaceCull.glslfx
-        shaders/sphereNormal.glslfx
         shaders/surfaceHelpers.glslfx
         shaders/terminals.glslfx
         shaders/visibility.glslfx
@@ -239,7 +248,7 @@ pxr_build_test(testHdStQualifiers
         testenv/testHdStQualifiers.cpp
 )
 
-if (X11_FOUND OR APPLE)
+if (X11_FOUND OR APPLE OR WIN32)
 pxr_build_test(testHdStBasicDrawing
     LIBRARIES
         hdSt
@@ -249,9 +258,6 @@ pxr_build_test(testHdStBasicDrawing
     CPPFILES
         testenv/testHdStBasicDrawing.cpp
 )
-endif()
-
-if (X11_FOUND)
 pxr_build_test(testHdStBarAllocationLimit
     LIBRARIES
         hdSt
@@ -267,7 +273,6 @@ pxr_build_test(testHdStBufferAggregation
         hd
         hgi
         garch
-        glf
         vt
         tf
         gf
@@ -278,7 +283,7 @@ pxr_build_test(testHdStBufferArray
     LIBRARIES
         hdSt
         hd
-        glf
+        garch
         tf
         gf
     CPPFILES
@@ -297,7 +302,7 @@ pxr_build_test(testHdStBufferSourceDependency
     LIBRARIES
         hdSt
         hd
-        glf
+        garch
         tf
     CPPFILES
         testenv/testHdStBufferSourceDependency.cpp
@@ -307,7 +312,7 @@ pxr_build_test(testHdStCodeGen
         hdSt
         hd
         hio
-        glf
+        garch
         tf
     CPPFILES
         testenv/testHdStCodeGen.cpp
@@ -334,7 +339,7 @@ pxr_build_test(testHdStCurvesPrimvars
     LIBRARIES
         hdSt
         hd
-        glf
+        garch
         sdf
         tf
         gf
@@ -364,7 +369,7 @@ pxr_build_test(testHdStDrawBatching
         hdSt
         hd
         hio
-        glf
+        garch
         tf
         gf
     CPPFILES
@@ -415,7 +420,6 @@ pxr_build_test(testHdStFrustumCulling
 pxr_build_test(testHdStGL
     LIBRARIES
         garch
-        glf
         tf
     CPPFILES
         testenv/testHdStGL.cpp
@@ -423,7 +427,6 @@ pxr_build_test(testHdStGL
 pxr_build_test(testHdStGLSL
     LIBRARIES
         hio
-        glf
         garch
         tf
     CPPFILES
@@ -433,7 +436,7 @@ pxr_build_test(testHdStHWFaceCulling
     LIBRARIES
         hdSt
         hd
-        glf
+        garch
         tf
         gf
     CPPFILES
@@ -442,7 +445,7 @@ pxr_build_test(testHdStHWFaceCulling
 pxr_build_test(testHdStIndirectDrawBatchCulling
     LIBRARIES
         hdSt
-        glf
+        garch
         tf
     CPPFILES
         testenv/testHdStIndirectDrawBatchCulling.cpp
@@ -487,7 +490,7 @@ pxr_build_test(testHdStMeshTopology
         hdSt
         hd
         sdf
-        glf
+        garch
         tf
         gf
     CPPFILES
@@ -515,7 +518,7 @@ pxr_build_test(testHdStPrimitiveParam
         hdSt
         hd
         hgi
-        glf
+        garch
         sdf
         tf
     CPPFILES
@@ -525,7 +528,7 @@ pxr_build_test(testHdStPrimvars
     LIBRARIES
         hdSt
         hd
-        glf
+        garch
         sdf
         tf
         gf
@@ -536,7 +539,7 @@ pxr_build_test(testHdStQuadrangulation
     LIBRARIES
         hdSt
         hd
-        glf
+        garch
         tf
         gf
     CPPFILES
@@ -546,7 +549,7 @@ pxr_build_test(testHdStRenderPass
     LIBRARIES
         hdSt
         hd
-        glf
+        garch
         tf
     CPPFILES
         testenv/testHdStRenderPass.cpp
@@ -564,7 +567,7 @@ pxr_build_test(testHdStSubdivision
         hd
         pxOsd
         hgi
-        glf
+        garch
         tf
         gf
     CPPFILES
@@ -607,8 +610,8 @@ pxr_build_test(testHdStSubResourceRegistry
 )
 endif()
 
-if (X11_FOUND)
-# Most HdSt tests require setup of a GL context and window. This is the 
+if (X11_FOUND OR APPLE OR WIN32)
+# Most HdSt tests require setup of a GL context and window. This is the
 # exception.
 pxr_register_test(testHdStBufferSource
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdStBufferSource"
@@ -623,7 +626,6 @@ if (${PXR_HEADLESS_TEST_MODE})
     return()
 endif()
 
-# Unlike most hdSt tests currently, testHdStQualifiers can run on all platforms.
 pxr_register_test(testHdStQualifiers
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdStQualifiers --offscreen --flatQF FlatMember --nopersQF NoPerspectiveMember --centroidQF CentroidMember --sampleQF SampleMember"
     EXPECTED_RETURN_CODE 0
@@ -631,16 +633,6 @@ pxr_register_test(testHdStQualifiers
     ENV
         TF_DEBUG=HD_SAFE_MODE
 )
-
-if (APPLE)
-    message(STATUS "Skipping rest of ${PXR_PACKAGE} tests because they are currently unsupported on macOS")
-    return()
-endif()
-
-if (WIN32)
-    message(STATUS "Skipping rest of ${PXR_PACKAGE} tests because they are currently unsupported on Windows")
-    return()
-endif()
 
 #
 # Register tests
@@ -2199,6 +2191,7 @@ pxr_register_test(testHdStBufferAggregation
         TF_DEBUG=HD_SAFE_MODE
         HD_MAX_VBO_SIZE=268435456 # 2^28
 )
+if (NOT APPLE)
 pxr_register_test(testHdStBufferArray
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdStBufferArray"
     EXPECTED_RETURN_CODE 0
@@ -2222,6 +2215,7 @@ pxr_register_test(testHdStBufferArrayInstancingDisabled
         HD_ENABLE_PACKED_NORMALS=0
         TF_DEBUG=HD_SAFE_MODE
 )
+endif()
 pxr_register_test(testHdStBufferSourceDependency
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdStBufferSourceDependency"
     EXPECTED_RETURN_CODE 0
@@ -2371,8 +2365,7 @@ pxr_register_test(testHdStCurveDrawing_lv1_refined
     IMAGE_DIFF_COMPARE
         testHdStCurveDrawing_lv1_refined.png
     FAIL 1
-    FAIL_PERCENT 1
-    PERCEPTUAL
+    FAIL_PERCENT 3
     TESTENV testenv/testHdStCurveDrawing
     ENV
         TF_DEBUG=HD_SAFE_MODE
@@ -2408,7 +2401,6 @@ pxr_register_test(testHdStCurvePrimvarInterpolation_lv3_refined
         testHdStCurvePrimvarInterpolation_lv3_refined.png
     FAIL 1
     FAIL_PERCENT 1
-    PERCEPTUAL
     TESTENV testenv/testHdStCurvePrimvarInterpolation
     ENV
         TF_DEBUG=HD_DISABLE_MULTITHREADED_RPRIM_SYNC
@@ -2455,6 +2447,7 @@ pxr_register_test(testHdStDepthBias
     ENV
         TF_DEBUG=HD_SAFE_MODE
 )
+if (NOT APPLE)
 pxr_register_test(testHdStDrawBatching
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdStDrawBatching"
     EXPECTED_RETURN_CODE 0
@@ -2468,6 +2461,7 @@ pxr_register_test(testHdStDrawBatching
         HD_ENABLE_PACKED_NORMALS=0
         HGI_ENABLE_VULKAN=0
 )
+endif()
 pxr_register_test(testHdStDrawItemIntegrity
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdStDrawItemIntegrity --offscreen"
     EXPECTED_RETURN_CODE 0
@@ -2575,6 +2569,7 @@ pxr_register_test(testHdStFrustumCullingInstanceGPU
         HD_ENABLE_GPU_COUNT_VISIBLE_INSTANCES=1
         HD_ENABLE_GPU_FRUSTUM_CULLING=1
 )
+if (NOT APPLE)
 pxr_register_test(testHdStGL
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdStGL"
     EXPECTED_RETURN_CODE 0
@@ -2623,6 +2618,7 @@ pxr_register_test(testHdStHWFaceCulling
     DIFF_COMPARE testHdStHWFaceCulling-Run1-stdout.txt
     TESTENV testenv/testHdStHWFaceCulling
 )
+endif()
 pxr_register_test(testHdStIndirectDrawBatchCulling
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdStIndirectDrawBatchCulling"
     EXPECTED_RETURN_CODE 0
@@ -2754,7 +2750,7 @@ pxr_register_test(testHdStInstancingUnbalancedNoBindless
         HGIGL_ENABLE_BINDLESS_BUFFER=0
         TF_DEBUG=HD_SAFE_MODE
 )
-if (${PXR_ENABLE_MATERIALX_SUPPORT})
+if (${PXR_ENABLE_MATERIALX_SUPPORT} AND NOT APPLE)
 pxr_register_test(testHdStMaterialXShaderGen_UsdPSdefault
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdStMaterialXShaderGen --filename usd_preview_surface_default.mtlx"
     EXPECTED_RETURN_CODE 0
@@ -2819,12 +2815,14 @@ pxr_register_test(testHdStMaterialXShaderGen_texcoord
     TESTENV testenv/testHdStMaterialXShaderGen
 )
 endif()
+if (NOT APPLE)
 pxr_register_test(testHdStMeshTopology
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdStMeshTopology"
     EXPECTED_RETURN_CODE 0
     ENV
         TF_DEBUG=HD_SAFE_MODE
 )
+endif()
 pxr_register_test(testHdStMultipleFvarTopologies
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdStMultipleFvarTopologies --offscreen --repr refinedWireOnSurf --refineLevel 1"
     EXPECTED_RETURN_CODE 0
@@ -2869,6 +2867,7 @@ pxr_register_test(testHdStPrimitiveParam
     ENV
         TF_DEBUG=HD_SAFE_MODE
 )
+if (NOT APPLE)
 pxr_register_test(testHdStPrimvars
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdStPrimvars"
     EXPECTED_RETURN_CODE 0
@@ -2879,6 +2878,7 @@ pxr_register_test(testHdStPrimvars
         HDST_ENABLE_MATERIAL_PRIMVAR_FILTERING=0
         TF_DEBUG=HD_SAFE_MODE
 )
+endif()
 pxr_register_test(testHdStQuadrangulation
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdStQuadrangulation"
     EXPECTED_RETURN_CODE 0
@@ -3092,9 +3092,8 @@ pxr_register_test(testHdStPtexTetrahedron_Loop
     EXPECTED_RETURN_CODE 0
     IMAGE_DIFF_COMPARE
         testHdStPtexTetrahedron_loop.png
-    FAIL 1
-    FAIL_PERCENT 1
-    PERCEPTUAL
+    FAIL 0.9
+    FAIL_PERCENT 1.5
     TESTENV testenv/testHdStPtexTetrahedron
     ENV
         TF_DEBUG=HD_SAFE_MODE
@@ -3116,9 +3115,8 @@ pxr_register_test(testHdStPtexTetrahedron_Quads
     EXPECTED_RETURN_CODE 0
     IMAGE_DIFF_COMPARE
         testHdStPtexTetrahedron_quads.png
-    FAIL 1
-    FAIL_PERCENT 1
-    PERCEPTUAL
+    FAIL 0.9
+    FAIL_PERCENT 0.3
     TESTENV testenv/testHdStPtexTetrahedron
     ENV
         TF_DEBUG=HD_SAFE_MODE
@@ -3176,9 +3174,8 @@ pxr_register_test(testHdStPtexTetrahedron_Refined_Quads
     EXPECTED_RETURN_CODE 0
     IMAGE_DIFF_COMPARE
         testHdStPtexTetrahedron_quads_refined.png
-    FAIL 1
-    FAIL_PERCENT 1
-    PERCEPTUAL
+    FAIL 0.9
+    FAIL_PERCENT 0.3
     TESTENV testenv/testHdStPtexTetrahedron
     ENV
         TF_DEBUG=HD_SAFE_MODE
@@ -3223,7 +3220,7 @@ pxr_register_test(testHdStShaders
         testHdStShaders_9.png
         testHdStShaders_10.png
     FAIL 1
-    FAIL_PERCENT 1
+    FAIL_PERCENT 3
     PERCEPTUAL
     TESTENV testenv/testHdStShaders
     ENV

@@ -275,7 +275,7 @@ pxr_test_scripts(
     testenv/testUsdVariants.py
 )
 
-pxr_build_test_shared_lib(TestUsdProceduralExternalAssetsFileFormatPlugin
+pxr_build_test_plugin(TestUsdProceduralExternalAssetsFileFormatPlugin
     INSTALL_PREFIX UsdPlugins
     LIBRARIES
         sdf
@@ -286,7 +286,7 @@ pxr_build_test_shared_lib(TestUsdProceduralExternalAssetsFileFormatPlugin
         testenv/TestUsdProceduralExternalAssetsFileFormatPlugin.cpp
 )
 
-pxr_build_test_shared_lib(TestUsdResolverChangedResolver
+pxr_build_test_plugin(TestUsdResolverChangedResolver
     INSTALL_PREFIX UsdPlugins
     LIBRARIES
         ar
@@ -428,6 +428,17 @@ pxr_build_test(testUsdThreadedAuthoring
         TBB::tbb
     CPPFILES
         testenv/testUsdThreadedAuthoring.cpp
+)
+
+pxr_build_test(testUsdValueClipsThreaded
+    LIBRARIES
+        arch
+        tf
+        work
+        sdf
+        usd
+    CPPFILES
+        testenv/testUsdValueClipsThreaded.cpp
 )
 
 pxr_build_test(testUsdTimeCodeStream
@@ -801,6 +812,10 @@ pxr_register_test(testUsdStageThreading
 )
 pxr_register_test(testUsdThreadedAuthoring
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testUsdThreadedAuthoring"
+    EXPECTED_RETURN_CODE 0
+)
+pxr_register_test(testUsdValueClipsThreaded
+    COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testUsdValueClipsThreaded"
     EXPECTED_RETURN_CODE 0
 )
 pxr_register_test(testUsdTimeCodeStream

@@ -15,7 +15,6 @@
 # same.  This is to detect any accumulative error, such as quoting or
 # escaping errors.
 
-from __future__ import print_function
 import sys, os, difflib, unittest, platform
 from pxr import Tf, Sdf
 
@@ -47,6 +46,15 @@ class TestSdfParsing(unittest.TestCase):
         # This will mean that your new test runs first and you can spot
         # failures much quicker.
         testFiles = '''
+        238_bad_variant_in_connection_embedded_target.usda
+        237_bad_variant_in_relationship_embedded_target.usda
+        236_bad_absoluteRoot_in_connection.usda
+        235_bad_absoluteRoot_in_relationship.usda
+        234_target_and_connection_paths.usda
+        233_dictionary_pathExpressions.usda
+        232_bad_layer_with_utf32_BOM.usda
+        231_bad_layer_with_utf16_BOM.usda
+        230_bad_layer_with_utf8_BOM.usda
         229_bad_spline_extrap_loop_boundary.usda
         228_spline_extrap_loop_boundary.usda
         227_arrayEdits.usda
@@ -310,8 +318,12 @@ class TestSdfParsing(unittest.TestCase):
                 print('\tReading "%s"' % layerFile)
                 try:
                     layer = Sdf.Layer.FindOrOpen( layerFile )
-                except Tf.ErrorException:
+                except Tf.ErrorException as error:
                     # Parsing errors should always be Tf.ErrorExceptions
+                    if '_BOM' in file:
+                        self.assertIn(
+                            'please convert the file to UTF-8 without the BOM',
+                            str(error))
                     print('\tErrors encountered, as expected')
                     print('\tPassed')
                     continue

@@ -1823,6 +1823,10 @@ private:
     // Refer to _ProcessPendingChanges()
     void _ComputePendingChanges(const SdfLayerChangeListVec &);
 
+    // Add info changes to _pendingChanges for attributes whose values may
+    // have been changed by edits to value clip and manifest layers.
+    void _ComputePendingClipChanges(const SdfLayerChangeListVec &);
+
     // Update stage contents in response to changes to the asset resolver.
     void _HandleResolverDidChange(const ArNotice::ResolverChanged &);
 
@@ -1831,6 +1835,10 @@ private:
     // This function will return true if UsdNotice::ObjectsChanged and 
     // UsdNotice::StageContentsChanged notices were sent during execution.
     bool _ProcessPendingChanges();
+
+    // Helper for _ProcessPendingChanges to update the stage's load rules and 
+    // population mask if needed as a response to namespace edits.
+    void _UpdateLoadRulesAndPopulationMask();
 
     // Remove scene description for the prim at \p fullPath in the current edit
     // target.
@@ -1915,26 +1923,6 @@ private:
     // Metadata Resolution
     // --------------------------------------------------------------------- //
 
-public:
-    // Trait that allows us to call the correct version of _GetMetadata for 
-    // types that require type specific value resolution as opposed to just
-    // strongest opinion. These types also use type specific resolution 
-    // in _GetValue.
-    template <class T>
-    struct _HasTypeSpecificResolution {
-        static const bool value =
-            std::is_same<T, SdfAssetPath>::value ||
-            std::is_same<T, VtArray<SdfAssetPath>>::value ||
-            std::is_same<T, GfTimeCode>::value ||
-            std::is_same<T, VtArray<GfTimeCode>>::value ||
-            std::is_same<T, SdfPathExpression>::value ||
-            std::is_same<T, VtArray<SdfPathExpression>>::value ||
-            std::is_same<T, SdfTimeSampleMap>::value ||
-            std::is_same<T, TsSpline>::value ||
-            std::is_same<T, VtDictionary>::value;
-    };
-
-private:
     // Get metadata as a dynamically typed VtValue. Will perform type specific
     // value resolution if the returned held type requires it.
     USD_API

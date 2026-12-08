@@ -94,6 +94,7 @@ pxr_library(hd
         geomSubsetSchema
         imageShader
         imageShaderSchema
+        implicitSurface
         instanceCategoriesSchema
         instancedBySchema
         instanceIndicesSchema
@@ -102,6 +103,7 @@ pxr_library(hd
         instanceRegistry
         instancerTopologySchema
         instanceProxyViewSceneIndex
+        instancingAwareCollectionExpressionEvaluator
         instanceSchema
         integratorSchema
         lazyContainerDataSource
@@ -140,6 +142,7 @@ pxr_library(hd
         nurbsPatchSchema
         nurbsPatchTrimCurveSchema
         overlayContainerDataSource
+        particleFieldSchema
         perfLog
         planeSchema
         pluginRenderDelegateUniqueHandle
@@ -147,6 +150,7 @@ pxr_library(hd
         points
         prefixingSceneIndex
         primGather
+        primIdSchema
         primOriginSchema
         primTypeIndex
         primvarSchema
@@ -169,6 +173,7 @@ pxr_library(hd
         renderPassSchema
         renderPassState
         renderProductSchema
+        renderSettingDescriptorSchema
         renderSettings
         renderSettingsSchema
         renderVarSchema
@@ -202,6 +207,7 @@ pxr_library(hd
         splitDiopterSchema
         sprim
         subdivisionTagsSchema
+        surfaceSchema
         systemMessages
         systemSchema
         task
@@ -228,6 +234,7 @@ pxr_library(hd
 
     PUBLIC_HEADERS
         api.h
+        cachingSampledDataSource.h
         dataSourceTypeDefs.h
         driver.h
         invalidatableContainerDataSource.h
@@ -372,6 +379,16 @@ pxr_build_test(testHdSceneIndex
        testenv/testHdSceneIndex.cpp
 )
 
+pxr_build_test(testHdPrefixingSceneIndex
+   LIBRARIES
+       hd
+       sdf
+       tf
+
+   CPPFILES
+       testenv/testHdPrefixingSceneIndex.cpp
+)
+
 pxr_build_test(testHdSortedIds
    LIBRARIES
        hd
@@ -467,11 +484,14 @@ pxr_register_test(testHdSceneIndex
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdSceneIndex"
 )
 
+pxr_register_test(testHdPrefixingSceneIndex
+    COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdPrefixingSceneIndex"
+)
+
 pxr_register_test(testHdSortedIds
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testHdSortedIds"
     TESTENV testenv/testHdSortedIds
-    # XXX Disabling compare for now. testHdSortedId_removeTest.txt differs on Mac and Windows.
-    # DIFF_COMPARE testHdSortedId_populateTest.txt testHdSortedId_singleInsertTest.txt testHdSortedId_multiInsertTest.txt testHdSortedId_removeOnlyElementTest.txt testHdSortedId_removeRangeTest.txt testHdSortedId_removeBatchTest.txt testHdSortedId_removeSortedTest.txt testHdSortedId_removeUnsortedTest.txt testHdSortedId_removeAfterInsertNoSyncTest.txt
+    DIFF_COMPARE testHdSortedId_populateTest.txt testHdSortedId_singleInsertTest.txt testHdSortedId_multiInsertTest.txt testHdSortedId_removeOnlyElementTest.txt testHdSortedId_removeRangeTest.txt testHdSortedId_removeBatchTest.txt testHdSortedId_removeSortedTest.txt testHdSortedId_removeUnsortedTest.txt testHdSortedId_removeAfterInsertNoSyncTest.txt
 )
 
 pxr_register_test(testHdTimeSampleArray

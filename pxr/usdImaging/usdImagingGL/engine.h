@@ -15,44 +15,33 @@
 #include "pxr/usdImaging/usdImagingGL/api.h"
 #include "pxr/usdImaging/usdImagingGL/version.h"
 #include "pxr/usdImaging/usdImaging/version.h"
-
 #include "pxr/usdImaging/usdImagingGL/renderParams.h"
 #include "pxr/usdImaging/usdImagingGL/rendererSettings.h"
-
 #include "pxr/imaging/cameraUtil/conformWindow.h"
-
 #include "pxr/imaging/hd/driver.h"
 #include "pxr/imaging/hd/noticeBatchingSceneIndex.h"
+#include "pxr/imaging/hd/renderDelegate.h"
 #include "pxr/imaging/hd/rprimCollection.h"
 #include "pxr/imaging/hd/pluginRendererUniqueHandle.h"
-
 #include "pxr/imaging/hdx/selectionTracker.h"
 #include "pxr/imaging/hdx/renderSetupTask.h"
-
 #include "pxr/imaging/hgi/hgi.h"
-
 #include "pxr/imaging/glf/simpleLight.h"
 #include "pxr/imaging/glf/simpleMaterial.h"
-
 #include "pxr/imaging/hgi/hgi.h"
-
 #include "pxr/usd/sdf/path.h"
 #include "pxr/usd/usd/timeCode.h"
-
 #include "pxr/base/gf/frustum.h"
 #include "pxr/base/gf/matrix4d.h"
 #include "pxr/base/gf/vec4d.h"
 #include "pxr/base/gf/vec4f.h"
 #include "pxr/base/gf/vec4i.h"
-
 #include "pxr/base/vt/dictionary.h"
-
 #include "pxr/base/tf/declarePtrs.h"
 
 PXR_NAMESPACE_OPEN_SCOPE
 
 class UsdPrim;
-class UsdImagingDelegate;
 class HdRendererCreateArgsSchema;
 class HdLegacyRenderControlInterface;
 
@@ -60,13 +49,15 @@ TF_DECLARE_WEAK_AND_REF_PTRS(GlfSimpleLightingContext);
 TF_DECLARE_REF_PTRS(UsdImagingSceneIndex);
 TF_DECLARE_REF_PTRS(UsdImagingRootOverridesSceneIndex);
 TF_DECLARE_REF_PTRS(HdCachingSceneIndex);
+TF_DECLARE_REF_PTRS(HdsiApplicationRenderSettingsSceneIndex);
 TF_DECLARE_REF_PTRS(HdsiLegacyDisplayStyleOverrideSceneIndex);
 TF_DECLARE_REF_PTRS(HdsiPrimTypeAndPathPruningSceneIndex);
+TF_DECLARE_REF_PTRS(HdsiPurposeFilteringSceneIndex);
 TF_DECLARE_REF_PTRS(HdsiSceneGlobalsSceneIndex);
 TF_DECLARE_REF_PTRS(HdSceneIndexBase);
 TF_DECLARE_REF_PTRS(HdMergingSceneIndex);
 TF_DECLARE_REF_PTRS(HdxTaskControllerSceneIndex);
-TF_DECLARE_REF_PTRS(UsdExecImagingStageSceneIndexInterface);
+TF_DECLARE_REF_PTRS(UsdImagingStageSceneIndexInterface);
 
 using UsdStageWeakPtr = TfWeakPtr<class UsdStage>;
 
@@ -110,6 +101,7 @@ public:
         /// \p enableUsdDrawModes enables the UsdGeomModelAPI draw mode
         /// feature.
         bool enableUsdDrawModes = true;
+        HdRenderSettingsMap delegateCreationOptions;
     };
 
     // ---------------------------------------------------------------------
@@ -144,7 +136,8 @@ public:
                        const bool gpuEnabled = true,
                        const bool displayUnloadedPrimsWithBounds = false,
                        const bool allowAsynchronousSceneProcessing = false,
-                       const bool enableUsdDrawModes = true);
+                       const bool enableUsdDrawModes = true,
+                       const HdRenderSettingsMap& delegateCreationOptions = {});
 
     // Disallow copies
     UsdImagingGLEngine(const UsdImagingGLEngine&) = delete;
@@ -400,6 +393,32 @@ public:
         int *outHitInstanceIndex = NULL,
         HdInstancerContext *outInstancerContext = NULL);
 
+    /// Result of a batch DecodeIntersection call.
+    struct DecodeResult
+    {
+        SdfPath primPath;
+        HdInstancerContext instancerContext;
+    };
+
+    using DecodeResultVector = std::vector<DecodeResult>;
+
+    struct PickId
+    {
+        int primId;
+        int instanceId;
+    };
+
+    using PickIdVector = std::vector<PickId>;
+
+    /// Batch version of DecodeIntersection. Resolves multiple
+    /// (primId, instanceId) pairs in one call, amortizing the cost of
+    /// instancer topology computation across all hits.
+    ///
+    /// Returns a vector of DecodeResults (though some entries may be empty).
+    /// Each entry corresponds to the same-indexed entry in \p pickIds.
+    USDIMAGINGGL_API
+    DecodeResultVector DecodeIntersections(const PickIdVector& pickIds);
+
     /// \deprecated Please use the override of TestIntersection that takes
     ///
     /// PickParams and returns an IntersectionResultVector instead!
@@ -432,7 +451,7 @@ public:
         SdfPath *outHitInstancerPath = NULL,
         int *outHitInstanceIndex = NULL,
         HdInstancerContext *outInstancerContext = NULL);
-    
+
     /// @}
 
     // ---------------------------------------------------------------------
@@ -454,6 +473,12 @@ public:
     USDIMAGINGGL_API
     std::string GetRendererHgiDisplayName() const;
 
+    /// Return the user-friendly information about active debugging tools.
+    /// For example: RenderDoc, NSight, Metal Debugger. This is only available
+    /// if a render plugin was set and it uses Hgi.
+    USDIMAGINGGL_API
+    std::string GetRendererHgiDebugTool() const;
+
     /// Return if the GPU is enabled and can be used for any rendering tasks.
     USDIMAGINGGL_API
     bool GetGPUEnabled() const;
@@ -462,8 +487,8 @@ public:
     USDIMAGINGGL_API
     TfToken GetCurrentRendererId() const;
 
-    /// Set the current render-graph delegate to \p id.
-    /// the plugin will be loaded if it's not yet.
+    /// Set the current renderer plugin.
+    /// This will load the plugin if needed.
     USDIMAGINGGL_API
     bool SetRendererPlugin(TfToken const &id);
 
@@ -703,17 +728,6 @@ public:
 
     /// @}
 
-
-    // ---------------------------------------------------------------------
-    /// \name Miscellaneous
-    /// @{
-    // ---------------------------------------------------------------------
-
-    /// Returns true if using the UsdImaging scene index.
-    USDIMAGINGGL_API
-    static bool UseUsdImagingSceneIndex();
-    /// @}
-
 protected:
 
     /// Open some protected methods for whitebox testing.
@@ -722,20 +736,14 @@ protected:
     USDIMAGINGGL_API
     void _Execute(const UsdImagingGLRenderParams &params,
                   const SdfPathVector &taskPaths);
-
     USDIMAGINGGL_API
     bool _CanPrepare(const UsdPrim& root);
     USDIMAGINGGL_API
     void _PreSetTime(const UsdImagingGLRenderParams& params);
     USDIMAGINGGL_API
     void _PostSetTime(const UsdImagingGLRenderParams& params);
-
     USDIMAGINGGL_API
     void _PrepareRender(const UsdImagingGLRenderParams& params);
-
-    USDIMAGINGGL_API
-    void _SetActiveRenderSettingsPrimFromStageMetadata(UsdStageWeakPtr stage);
-
     USDIMAGINGGL_API
     void _SetSceneGlobalsCurrentFrame(UsdTimeCode const &time);
 
@@ -769,18 +777,6 @@ protected:
     USDIMAGINGGL_API
     static TfToken _GetDefaultRendererPluginId();
 
-    /// Get a direct pointer to the scene delegate.
-    /// \deprecated Existing instances of this call will be replaced with new
-    ///             APIs on this class, to support multiplexing between the
-    ///             scene delegate and scene index. This API is scheduled for
-    ///             deletion.
-    USDIMAGINGGL_API
-    UsdImagingDelegate *_GetSceneDelegate() const;
-
-    /// \deprecated Hydra 1.0
-    USDIMAGINGGL_API
-    HdSelectionSharedPtr _GetSelection() const;
-
     USDIMAGINGGL_API
     HdContainerDataSourceHandle
     _GetSceneIndexCreateArgs(
@@ -804,6 +800,12 @@ protected:
         HdRendererPluginHandle const &plugin,
         const HdRendererCreateArgsSchema &rendererCreateArgs);
 
+    // Get the terminal scene index of the scene index graph that feeds
+    // the renderer.
+    USDIMAGINGGL_API
+    HdSceneIndexBaseRefPtr
+    _GetTerminalSceneIndex() const;
+
     Hgi *
     _GetOrCreateHgi();
 
@@ -817,12 +819,11 @@ protected:
 
     VtValue _userFramebuffer;
 
-protected:
     bool _displayUnloadedPrimsWithBounds;
     bool _gpuEnabled;
 
-    HdPluginRendererUniqueHandle _renderer; // Hydra 2.0
-    HdxTaskControllerSceneIndexRefPtr _taskControllerSceneIndex; // Hydra 2.0
+    HdPluginRendererUniqueHandle _renderer;
+    HdxTaskControllerSceneIndexRefPtr _taskControllerSceneIndex;
 
     SdfPath const _sceneDelegateId;
 
@@ -840,17 +841,28 @@ protected:
     SdfPathVector _excludedPrimPaths;
     SdfPathVector _invisedPrimPaths;
     bool _isPopulated;
+    HdRenderSettingsMap _delegateCreationOptions;
 
 private:
-    HdSceneIndexBaseRefPtr _GetTerminalSceneIndex() const;
-
     HdLegacyRenderControlInterface * _GetLegacyRenderControl() const;
+
+    // The application-managed render settings scene index, if the renderer
+    // advertised render setting descriptors (the Hydra 2.0 path). Null
+    // otherwise (in which case callers fall back to the legacy render control).
+    HdsiApplicationRenderSettingsSceneIndexRefPtr
+    _GetApplicationRenderSettingsSceneIndex() const;
+
+    SdfPath _GetSceneIndexPrimPathFromPrimId(int primId) const;
 
     HdSceneIndexBaseRefPtr
     _AppendOverridesSceneIndices(
-        const HdSceneIndexBaseRefPtr &inputScene);
+        HdSceneIndexBaseRefPtr const &inputScene,
+        HdContainerDataSourceHandle const &sceneIndexCreateArgs);
 
     UsdImagingGLEngine_Impl::_AppSceneIndicesSharedPtr _appSceneIndices;
+
+    HdSceneIndexBaseRefPtr
+    _CreateExecSceneIndices(const HdSceneIndexBaseRefPtr &inputScene);
 
     bool _CreateSceneIndicesAndRenderer(
         HdRendererPluginHandle const &plugin,
@@ -860,25 +872,29 @@ private:
 
     SdfPath _GetInstancerForPrim(const SdfPath &sceneIndexPath) const;
 
-    // Note that we'll only ever use one of _sceneIndex/_sceneDelegate
-    // at a time.
-    UsdExecImagingStageSceneIndexInterfaceRefPtr _execStageSceneIndex;
+    HdRendererCreateArgsSchema _BuildRendererCreateArgs();
+
+private:
+    // Scene indexes
+    UsdImagingStageSceneIndexInterfaceRefPtr _execStageSceneIndex;
     HdNoticeBatchingSceneIndexRefPtr _noticeBatchingStageSceneIndex;
     UsdImagingRootOverridesSceneIndexRefPtr _rootOverridesSceneIndex;
-    UsdImagingLegacyRenderSettingsSceneIndexRefPtr _legacyRenderSettingsSceneIndex;
+    UsdImagingLegacyRenderSettingsSceneIndexRefPtr
+        _legacyRenderSettingsSceneIndex;
     HdsiLegacyDisplayStyleOverrideSceneIndexRefPtr _displayStyleSceneIndex;
     HdsiPrimTypeAndPathPruningSceneIndexRefPtr _lightPruningSceneIndex;
-    // State of the _lightPruningSceneIndex.
-    bool _lightPruningSceneIndexEnableSceneLights;
-
     UsdImagingSceneIndexRefPtr _usdImagingSceneIndex;
-
     HdMergingSceneIndexRefPtr _mergingSceneIndex;
     HdCachingSceneIndexRefPtr _cachingSceneIndex;
     HdSceneIndexBaseRefPtr _terminalSceneIndex;
 
-    /* Hydra 1.0 */
-    std::unique_ptr<UsdImagingDelegate> _sceneDelegate;
+    // Create-args container data source returned by the renderer plugin
+    // (see HdRendererPlugin::GetSceneIndexCreateArgs). Retained so that
+    // GetRendererSettingsList() can source the render settings from it.
+    HdContainerDataSourceHandle _sceneIndexCreateArgs;
+
+    // State of the _lightPruningSceneIndex.
+    bool _lightPruningSceneIndexEnableSceneLights;
 
     bool _allowAsynchronousSceneProcessing = false;
     bool _enableUsdDrawModes = true;

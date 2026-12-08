@@ -41,6 +41,8 @@
 class RixRiCtl;
 
 namespace stats {
+class Listener;
+class ListenerFactory;
 class Session;
 };
 
@@ -378,6 +380,12 @@ public:
     HdPrmanFramebuffer * GetFramebuffer() const {
         return _framebuffer.get();
     }
+    HdPrmanFramebuffer * GetDenoisedFramebuffer() const {
+        return _denoisedFramebuffer.get();
+    }
+    const std::set<size_t>& GetDenoisedAovIndices() const {
+        return _denoisedAovIndices;
+    }
 
     HdPrman_IdMap* GetIdMap() const {
         return _idMap.get();
@@ -424,8 +432,8 @@ public:
 
     // Paths to the Sample Filters from the Render Settings Prim
     void SetSampleFilterPaths(HdSceneDelegate *sceneDelegate,
-        SdfPathVector const& sampleFilterPaths);
-    SdfPathVector GetSampleFilterPaths() {
+        const VtArray<SdfPath>& sampleFilterPaths);
+    VtArray<SdfPath> GetSampleFilterPaths() {
         return _sampleFilterPaths;
     }
 
@@ -439,8 +447,8 @@ public:
 
     // Paths to the Display Filters from the Render Settings Prim
     void SetDisplayFilterPaths(HdSceneDelegate *sceneDelegate,
-        SdfPathVector const& displayFilterPaths);
-    SdfPathVector GetDisplayFilterPaths() {
+        const VtArray<SdfPath>& displayFilterPaths);
+    VtArray<SdfPath> GetDisplayFilterPaths() {
         return _displayFilterPaths;
     }
 
@@ -455,8 +463,8 @@ public:
 #if _PRMANAPI_VERSION_MAJOR_ >= 27
     // Riley Data from the Energy Filter Prim
     void SetEnergyFilterPaths(HdSceneDelegate *sceneDelegate,
-        SdfPathVector const& energyFilterPaths);
-    SdfPathVector GetEnergyFilterPaths() {
+        const VtArray<SdfPath>& energyFilterPaths);
+    VtArray<SdfPath> GetEnergyFilterPaths() {
         return _energyFilterPaths;
     }
     void AddEnergyFilter(
@@ -490,9 +498,25 @@ public:
     // Set Riley scene options by composing opinion sources.
     void SetRileyOptions();
 
+#if _PRMANAPI_VERSION_MAJOR_ >= 27
+    /// Activate or deactivate the light path listener from scene description.
+    /// Safe to call multiple times; updates the listener in place when options change.
+    void SetLightPathListenerOptions(bool enable,
+                                     const std::string& outputFilename,
+                                     int sampleRate,
+                                     int maxPerPixel);
+#endif
+
     // Returns true if the render delegate in interactive mode (as opposed to
     // batched/offline mode).
     bool IsInteractive() const;
+
+    // Returns 1 if render recovery was requested through the husk-style
+    // "-recover 1" delegate option, 0 otherwise. Used to set the Riley
+    // "attemptRecovery" render option for both interactive and batch renders.
+    int GetAttemptRecovery() const { return _attemptRecovery; }
+
+    bool UsingHusk() const;
 
 #if HD_API_VERSION >= 76
     /// HdRenderParam overrides.
@@ -586,7 +610,18 @@ private:
     // Roz stats session
     stats::Session *_statsSession;
     HdPrmanStatsListener*    _statsListener;     // Listener to receive metric data from Renderer
+
+#if _PRMANAPI_VERSION_MAJOR_ >= 27
+    // Light path listener (DCC-owned; activated from scene description)
+    std::unique_ptr<stats::Listener> _lightPathListener;
+    struct _LightPathFactoryDeleter {
+        void operator()(stats::ListenerFactory*) const;
+    };
+    std::unique_ptr<stats::ListenerFactory, _LightPathFactoryDeleter>
+        _lightPathFactory;
+#endif
     int _progressMode;
+    int _attemptRecovery;
     uint64_t _startTime;
     uint64_t _stopTime;
 
@@ -602,6 +637,8 @@ private:
 
     std::unique_ptr<class HdRenderThread> _renderThread;
     std::unique_ptr<HdPrmanFramebuffer> _framebuffer;
+    std::unique_ptr<HdPrmanFramebuffer> _denoisedFramebuffer;
+    std::set<size_t> _denoisedAovIndices;
     std::unique_ptr<HdPrman_IdMap> _idMap;
 
     int _sceneLightCount;
@@ -629,6 +666,10 @@ private:
 
     // A fallback material to use for any geometry that
     // does not have a bound material.
+    //
+    // XXX This is superceded by the newer fallback material defined
+    // in HdPrman_FallbackMaterialsSceneIndexPlugin, and can soon
+    // be removed.
     riley::MaterialId _fallbackMaterialId;
 
     // Fallback material for volumes that don't have materials.
@@ -689,11 +730,11 @@ private:
     HdMaterialNode2 _renderSettingsIntegratorNode;
     riley::IntegratorId _integratorId;
 
-    SdfPathVector _sampleFilterPaths;
+    VtArray<SdfPath> _sampleFilterPaths;
     _PathToRileyFilterMap _sampleFilterNodes;
     riley::SampleFilterId _sampleFiltersId;
 
-    SdfPathVector _displayFilterPaths;
+    VtArray<SdfPath> _displayFilterPaths;
     _PathToRileyFilterMap _displayFilterNodes;
     riley::DisplayFilterId _displayFiltersId;
 
@@ -706,7 +747,7 @@ private:
     using _PathToEnergyFilterDataMap =
         std::unordered_map<SdfPath, _EnergyFilterData, SdfPath::Hash>;
 
-    SdfPathVector _energyFilterPaths;
+    VtArray<SdfPath> _energyFilterPaths;
     _PathToEnergyFilterDataMap _energyFilterNodes;
 #endif // _PRMANAPI_VERSION_MAJOR_ >= 27
     /// ------------------------------------------------------------------------

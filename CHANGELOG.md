@@ -1,5 +1,1319 @@
 # Change Log
 
+## [27.02.0] - TBD
+
+### Build
+
+- Deprecated support for legacy TBB (all versions prior to oneTBB 2021.1)
+
+## [26.11.1] - 2026-10-21
+
+- Fixed a GPU memory issue.
+
+- Updated GitHub's CI configuration to avoid a PySide6 bug.
+
+## [26.11.0] - 2026-10-20
+
+### Security
+
+- **Important**: Dropped support by default for `.usd` and `.usdc` binary files
+  older than version 0.4.0.  Obsolete versions are now rejected immediately at
+  read time. Use `usdupdatecrate` to update older files. Files from 0.4.0 up
+  to but not including 0.8.0 remain deprecated but readable, with a warning. 
+  Users who must continue reading versions older than 0.4.0 can patch
+  `PXR_USDC_OLDEST_SUPPORTED_VERSION` in `crateFile.cpp`, but note that doing so
+  carries security risk when reading untrusted files.
+  (security advisory on github: [GHSA-75r4-2rhh-hrxw](https://github.com/PixarAnimationStudios/OpenUSD/security/advisories/GHSA-75r4-2rhh-hrxw))
+
+- Fixed command injection vulnerabilities in `usdview` and
+  `usdedit`, where paths derived from layer content were interpolated into
+  shell command lines. Tools are now spawned with explicit argument lists via
+  the new `UsdUtils.toolPaths.RunUsdBinary`, which also handles Windows `.cmd`
+  wrappers safely.
+  (security advisories on github: [GHSA-qgc5-vc49-x7jw](https://github.com/PixarAnimationStudios/OpenUSD/security/advisories/GHSA-qgc5-vc49-x7jw), 
+  [GHSA-5hf7-7jmm-gqcf](https://github.com/PixarAnimationStudios/OpenUSD/security/advisories/GHSA-5hf7-7jmm-gqcf))
+
+### Build
+
+- **Important**: Updated build dependencies for VFX Reference Platform 2025. USD 
+  will now build against oneTBB by default. OpenVDB, OpenImageIO, OpenColorIO, 
+  Alembic, Qt, and OpenEXR versions were upgraded, and obsolete patches for past 
+  dependency versions were dropped.
+
+- **Important**: PySide2 support is deprecated and unsupported due to VFX 2025 
+  toolchain requirements and will be removed in a future release.
+
+- Dropped support for python39 and python310.
+
+- Replaced deprecated Python APIs to resolve build warnings when building 
+  against Python 3.11 and newer.
+
+- build_usd.py updates:
+  - Replaced deprecated codecs.open call from build_usd.py.
+  - Updated to download and install the Polygonal Mesh Coding (PMC) codec 
+    library and plugin when building with PMC support.
+  - Fixed default TBB help string.
+    (PR: [#4282](https://github.com/PixarAnimationStudios/OpenUSD/pull/4282))  
+
+- Build changes made in support of the AOUSD Build Interest Group's work on 
+  cmake modernization. 
+  - The OpenColorIO dependency now uses CONFIG and named targets. 
+    (PR: [#4191](https://github.com/PixarAnimationStudios/OpenUSD/pull/4191))
+  - The OpenSubdiv dependency no longer supports versions without configs, and 
+    requires a minimum OpenSubdiv version of 3.6 (which has been recommended 
+    since OpenUSD 24.03).
+    (PR: [#4192](https://github.com/PixarAnimationStudios/OpenUSD/pull/4192))
+
+- Updates to GitHub CI:
+  - Updated BuildUSD workflow to use Python 3.11 and PySide6.
+  - Disabled OpenJPEG for OpenImageIO in Linux CI build, due to OpenJPEG CMake
+    config file issues on Ubuntu.
+
+- Various Embree build updates:
+  - Upgraded the CMake machinery for resolving Embree. 
+    (PR: [#4107](https://github.com/PixarAnimationStudios/OpenUSD/pull/4107))
+  - HdEmbree no longer depends on `PXR_BUILD_GPU_SUPPORT` being enabled.
+
+- Simplified management of Imath which is utilized by OSL, OpenImageIO, Alembic, 
+  and OpenEXR, all optional dependencies of OpenUSD. 
+  (PR: [#4128](https://github.com/PixarAnimationStudios/OpenUSD/pull/4128))
+
+- Fixed crash in pypi workflow by explicitly passing in lib and lib64 
+  directories so auditwheel can find libraries.
+
+- Build and publish aarch64 wheels for Linux.
+  (PR: [#4177](https://github.com/PixarAnimationStudios/OpenUSD/pull/4177))
+
+- Ignore CMakeUserPresets.json via the .gitignore file.
+  (PR: [#4012](https://github.com/PixarAnimationStudios/OpenUSD/pull/4012))
+
+- Added CMake function `pxr_build_test_library` which allows definition of
+  test-only libraries with their own public classes and headers, but none of
+  which are installed alongside core libraries and plugins, nor are they linked
+  into monolithic builds. Renamed CMake function `pxr_build_test_shared_lib` to
+  `pxr_build_test_plugin`.
+
+- Configured OpenColorIO to be built when building OpenImageIO. 
+  (Issue: [#4219](https://github.com/PixarAnimationStudios/OpenUSD/issues/4219),
+   PR: [#4295](https://github.com/PixarAnimationStudios/OpenUSD/pull/4295))
+
+### USD
+
+- **Important**: "Inner looping" in splines has been deprecated and the feature 
+  will be removed in a future release. Compile and runtime warnings will be 
+  generated if it is used. The env setting 
+  `PXR_DISABLE_INNER_LOOPING_WARNINGS=1` will disable the runtime warnings.
+
+- Added support for the Polygonal Mesh Coding (PMC) standard as developed by the 
+  Alliance for Open Media's VVM Working Group. This includes a file format 
+  plugin for decoding, build support, and a new command line tool, usdcrush, 
+  which encodes meshes using PMC. 
+  (PR: [#3992](https://github.com/PixarAnimationStudios/OpenUSD/pull/3992))
+
+- Updates to USD example files:
+  - Files now use the correct attribute types as reported by usdchecker's 
+    MismatchedPropertyType. This includes replacing float3 with specific roles 
+    such as color3f or normal3f, and swaps between token, string, and asset.
+    (Issue: [#3993](https://github.com/PixarAnimationStudios/OpenUSD/issues/3993))
+  - Files were updated to use the "append" list operation rather than "add". 
+    "Add" has long been deprecated in favor of "append" in order to ensure 
+    list-ops are closed under layer flattening.
+    (Issue: [#3928](https://github.com/PixarAnimationStudios/OpenUSD/issues/3928))
+
+- Fixed a widespread typo of "identifer", now "identifier". This correction 
+  spans USD schema generation.
+
+- Added `ArchSetThisThreadName()`, `ArchGetThisThreadName()`, and
+  `ArchSetThisThreadPriority()` for naming and de-prioritizing threads.
+
+- Added arch utilities (see `arch/prefetch.h`) to emit memory prefetch 
+  instructions.
+
+- Added the missing `register` keywords for registers in ARM compilation mode. 
+  (PR: [#4162](https://github.com/PixarAnimationStudios/OpenUSD/pull/4162))
+
+- Added component and swizzle accessors to the `GfVec` types.  Components are
+  available as `x`, `y`, `z`, and `w` members, and swizzles such as `v.xyz()`
+  and `v.wz()` return new vectors.  In Python these are read/write properties.
+
+- Added `GfDuration` to represent a floating point number of time codes and not 
+  a specific point in time. When layer offsets are in effect, GfDuration values 
+  are scaled but not offset. Subtracting two GfTimeCode values now yields a 
+  GfDuration value. Adding or subtracting a GfTimeCode value and a GfDuration 
+  value yields a GfTimeCode value.
+
+- Various colorspace fixes:
+  - Conversions from 'Data' GfColorSpace now do not modify RGB values.
+    (PR: [#4145](https://github.com/PixarAnimationStudios/OpenUSD/pull/4145))
+  - GfColorSpace must always initialize transfer function parameters. 
+    (PR: [#4144](https://github.com/PixarAnimationStudios/OpenUSD/pull/4144))
+  - Planckian locus now normalizes properly.
+  - "lin_ciexyzd65_scene" connection space definition corrected. 
+    "g22_adobergb_scene" gamma updated to match specification. 
+    (PR: [#4125](https://github.com/PixarAnimationStudios/OpenUSD/pull/4125))
+
+- Enabled round-tripping of `Infinity` and `NaN` in `js` JSON serialization 
+  library, in compatibility with Python's JSON serialization. 
+  (PR: [#4180](https://github.com/PixarAnimationStudios/OpenUSD/pull/4180))
+
+- Fixed an issue when registering plugins with wildcards that require a 
+  recursive directory search that caused certain special regex characters in the 
+  search path to not be properly escaped. 
+  (PR: [#2853](https://github.com/PixarAnimationStudios/OpenUSD/pull/2853))
+
+- Added a `Tf_PyWeakrefGetRef` shim to support Python 3.13+, which deprecates
+  `PyWeakref_GetObject`.
+  (Issue: [#3966](https://github.com/PixarAnimationStudios/OpenUSD/issues/3966))
+
+- Added `TfEternalString`, and changed `TF_FUNC_NAME()` to produce one, caching
+  the pretty function name once per call site rather than recomputing it on
+  every use.
+
+- Rewrote `TfMallocTag` to greatly reduce tracking overhead, from 300%-600% to
+  around 10% in production workloads, and added `Shutdown()`, pause support,
+  and `Clear()`.  `TfMallocTag` collection is now compiled out by default,
+  leaving minimal stubs.  To enable it, arrange for `pxr/pxr.h` to define
+  `PXR_ARCH_SUPPORT_MALLOC_HOOKS`; this also requires an allocator that
+  supports glibc-style malloc hooks.
+
+- Fixed `TfToken` handling of strings with embedded NUL characters, so a
+  token's value no longer depends on how it was interned.  Also fixed
+  `TfToken::operator<` to order bytes >= 0x80 lexicographically, consistent
+  with `strcmp`.
+
+- Fixed C++20 operator rewriting infinite recursion in `TfWeakPtrFacade`. 
+  (PR: [#4102](https://github.com/PixarAnimationStudios/OpenUSD/pull/4102))
+
+- Updated `TfRealPath` to handle broken symlinks when allowInaccessibleSuffix is
+  true. A broken symlink is now treated as part of the inaccessible suffix and
+  returned unresolved, rather than causing TfRealPath to fail and return an
+  empty string. On Windows, TfRealPath now always returns the long,
+  case-preserved form of a path.
+  (Issue: [#4074](https://github.com/PixarAnimationStudios/OpenUSD/issues/4074),
+   PR: [#4119](https://github.com/PixarAnimationStudios/OpenUSD/pull/4119))
+
+- Removed deprecated `TsSpline::SetTimeValued`. TsSpline now supports 
+  `GfTimeCode` and `GfDuration` as value types.
+
+- Fixed bugs in `Vt` index fixup and self-composition when composing array
+  edits.
+
+- Improved build times by reducing template instantiations in Vt. Build times
+  dropped by roughly 50% with Visual Studio on Windows and 20% with Xcode on
+  macOS.
+
+- Changed `.usdc` background buffered output to use `WorkIsolatingDispatcher`
+  so waiting cannot steal unrelated tasks.  `WorkSingularTask` now works with
+  either `WorkDispatcher` or `WorkIsolatingDispatcher`.
+
+- `ArNotice::ResolverChanged` can now be constructed with an 
+  `ArResolverContext`. Previously it could only be constructed with a typed 
+  context object. Also added `ArResolverContext::Contains`.
+
+- Composition performance improvements:
+  - Improved composition performance by reducing reference-count traffic and 
+    heap allocation in `PcpPrimIndex_Graph::Finalize()`, yielding 10%-30% 
+    wall-time improvements composing production sets.
+  - Added `PcpComposeTargetPaths` and changed `UsdProperty` to use it, composing
+    relationship and connection targets without creating intermediate spec
+    handles. This removes lock contention between threads composing targets
+    concurrently, and speeds up target-heavy workloads by about 20%.
+  - Reduced `PcpSite` copying overhead in property indexing.
+
+- Introduced a new composition error 
+  `PcpErrorType_InvalidSublayerAndOffsetCount` for mismatched subLayers and 
+  subLayerOffsets counts.
+
+- Fixed `SdfLayer::SetIdentifier()` and `UpdateAssetInfo()` to work correctly
+  with `.usdc` and other formats that save incrementally.  The `usdc` format now
+  writes a complete new file when saving to an asset other than the one it was
+  read from.  `SdfFileFormat::SaveToFile()` now documents that its file path is
+  not necessarily the asset the layer was read from.  
+  (Issue: [#3975](https://github.com/PixarAnimationStudios/OpenUSD/issues/3975))
+
+- Fixed a bug writing path expressions in dictionaries.
+  (Issue: [#4182](https://github.com/PixarAnimationStudios/OpenUSD/issues/4182))
+
+- Fixed a potential deadlock when a file format plugin's save routine accessed
+  the layer registry while creating a new layer.
+
+- Prevented writing empty dictionary elements that do not have values.
+  (PR: [#4142](https://github.com/PixarAnimationStudios/OpenUSD/pull/4142))
+
+- Added syntax for SdfVariableExpressions for specifying fallback values when 
+  evaluating variables in expressions: `${VariableName:FallbackValue}`. When 
+  evaluating a variable that does not exist in the current context, the fallback 
+  value will be returned if one is present. Fallback values may be literal 
+  values, or lists of literals. String literals used as fallback values should 
+  not contain inline variable references. 
+
+- Made a change to issue an error when reading .usda files that contain a 
+  Unicode byte order marker (BOM), as they are unnecessary and non-standard for 
+  UTF-8. 
+  (PR: [#3794](https://github.com/PixarAnimationStudios/OpenUSD/pull/3794))
+
+- Added missing initialization to SdfSpecType in `_SpecData`, to avoid undefined 
+  behavior. 
+  (PR: [#4161](https://github.com/PixarAnimationStudios/OpenUSD/pull/4161))
+
+- Removed prim relocates from Sdf, including `SdfPrimSpec::GetRelocates`,
+  `SetRelocates`, `HasRelocates`, `ClearRelocates`, `SdfRelocatesMapProxy`, and
+  `SdfFieldKeys->Relocates`. This feature was never used in OpenUSD composition,
+  which only uses layer relocates. Layers with relocates metadata on prims will 
+  no longer parse.
+
+- Updated SdfSchemaBase field validators to take a VtValueRef instead of a
+  VtValue, avoiding unnecessary copies during validation. Validator functions
+  registered by custom schemas need to be updated to the new signature.
+
+- Added Python bindings for UsdValidation APIs to use fixers from a Python
+  callback. 
+  (PR: [#4141](https://github.com/PixarAnimationStudios/OpenUSD/pull/4141))
+
+- Added `UsdAttributeQuery::ValueSourceMightBeTimeVarying`, which differs subtly 
+  from `UsdAttributeQuery::ValueMightBeTimeVarying`. When the queried attribute 
+  has a single time sample, `ValueMightBeTimeVarying` returns false, whereas 
+  `ValueSourceMightBeTimeVarying` returns true, reflecting the fact that the 
+  attribute's resolved value may differ at the default time compared to its 
+  value at a numeric time.
+
+- Fixed a bug with usdGenSchema: properties/property namespace prefixes that 
+  clash with cpp or python keywords now generate code that refers to the correct
+  token.
+
+- Updated `apiSchemaCanOnlyApplyTo` to support naming applied API schemas in
+  addition to prim types. `UsdPrim::CanApplyAPI` and the generated `CanApply`
+  functions now allow a prim whose type is, or derives from, a listed prim type,
+  or that has a listed API schema applied. A multiple-apply API schema can be
+  named with an instance (e.g. "SomeMultiAPI:instanceName") to require that
+  specific instance.
+
+- Fixed `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY` so that prototype assignment 
+  is consistent across runs. `UsdStage::GetPrototypes()` now returns the same
+  prototypes, each representing the same set of instances, for repeated runs
+  under the same stage conditions. The source prim index for each prototype is 
+  not guaranteed to be the same between runs, since it depends on the order of 
+  parallel composition. 
+  (Issue: [#2431](https://github.com/PixarAnimationStudios/OpenUSD/issues/2431), 
+   PR: [#4143](https://github.com/PixarAnimationStudios/OpenUSD/pull/4143))
+
+- Added the UsdMediaAuthorshipAPI multi-apply schema for recording authorship 
+  and tooling information for a subtree of scene description rooted at a prim.  
+  Also adds the usdauthors utility for summarizing authorship information 
+  recorded in a given USD composition. 
+  (PR: [#4188](https://github.com/PixarAnimationStudios/OpenUSD/pull/4188))
+
+- Renamed several usdGeom BackPlateAPI schema properties:
+  luma:gamma -> luma:power, luma:lift -> luma:offset, luma:gain -> luma:slope.
+  These will be applied to get the corrected color output using the following 
+  equation: `output = (input*slope + offset)^power)`
+
+- Added correct extent computation for `UsdGeomCapsule_1`.
+  (Issue: [#3787](https://github.com/PixarAnimationStudios/OpenUSD/issues/3787))
+
+- Extended the primvar types supported by USD layer flattening to 
+  SDF_VALUE_TYPES, adding missing types including asset[], 64 bit integers, 
+  bool, token, and asset paths.
+  (PR: [#3806](https://github.com/PixarAnimationStudios/OpenUSD/pull/3806))
+
+- Removed duplicate plugInfo.json entry in usdMtlx.
+  (PR: [#4158](https://github.com/PixarAnimationStudios/OpenUSD/pull/4158))
+
+- Fixed usdPhysics to treat a rigid body with `physics:rigidBodyEnabled = false`
+  as if `UsdPhysicsRigidBodyAPI` were not applied. Collider ownership, joint 
+  body resolution, mass computation, and joint validation now skip disabled 
+  bodies and use the nearest enabled ancestor body. Colliders with no enabled 
+  ancestor body are now treated as static collisions. ComputeMassProperties also 
+  no longer counts colliders that have `physics:collisionEnabled = false`.
+  (PR: [#4187](https://github.com/PixarAnimationStudios/OpenUSD/pull/4187))
+
+- Updated `UsdUtilsCopyLayerMetadata` to batch writes within a single
+  SdfChangeBlock to avoid transiently inconsistent subLayers and subLayerOffsets
+  fields.
+  (Issue: [#4179](https://github.com/PixarAnimationStudios/OpenUSD/issues/4179))
+
+- Fixed a NameError in `UsdUtilsUpdateSchemaWithSdrNode` when generating a 
+  schema whose schemaBase has UsdShadeNodeDefAPI applied, which prevented 
+  info:id from being populated. 
+  (Issue: [#4194](https://github.com/PixarAnimationStudios/OpenUSD/issues/4194))
+  
+### Hydra
+
+- Fixed native instance prototype paths changing between runs of the
+  same scene when instances have material bindings or other path-valued
+  bindings.
+  (Issue: [#4124](https://github.com/PixarAnimationStudios/OpenUSD/issues/4124))
+
+- Fixed a major performance issue in `HdxPrimOriginInfo::FromPickHits`. It was 
+  inadvertently triggering VtArray's copy-on-write behavior when only read 
+  access was required.
+
+- `HdPrefixingSceneIndex` now prefixes `SdfPathExpression` data sources, fixing 
+  a bug with collection-based light linking.
+
+- Added an elementSize field to `HdPrimvarDescriptor`, specifying how many array
+  values to aggregate for each topology element. It defaults to 1.
+
+- Added a Hydra SystemMessage "dropCaches" to be sent in `PostSyncCleanup()` 
+  after prim topology had been modified during the previous sync. This enables 
+  reclaiming storage of caches used during scene population, while retaining 
+  caches during interactive edits.
+
+- `HdFlattenedPrimvarsDataSourceProvider` now uses less memory. In a 
+  production-derived UsdSkel test shot it reduced Hydra memory usage by 25%.
+
+- Improved the graph traversal used by `HdSceneIndexBase::SystemMessage()` to 
+  visit all upstream nodes, and to avoid redundant visits when nodes are reached
+  by multiple paths.
+
+- `HdExtComputation` now stores `_gpuKernelSource` as a TfToken rather than 
+  std::string to avoid wasted storage when a kernel is shared across 
+  computations.
+
+- `HdDebugDataSource` now sorts and uniqueifies keys during dump. Hydra's API 
+  design encourages but does not require or enforce unique results in 
+  `GetNames()`.
+
+- Performance improvements for the back plate scene index.
+
+- Added `HdCachingSampledDataSource` and `HdCachingTypedSampledDataSource`, 
+  which cache values from an upstream sampled data source for the lifetime of 
+  the data source.
+
+- Added a cacheDescendants option to `HdsiLocatorCachingSceneIndex` to restrict
+  caching to the targeted data source only.
+
+- Improved `HdsiVelocityMotionResolvingSceneIndex` performance by caching 
+  points, velocities and accelerations so they are not recomputed on repeated 
+  queries.
+
+- Added more explicit buffer source atomic memory operations and contracts. 
+  (PR: [#4062](https://github.com/PixarAnimationStudios/OpenUSD/pull/4062))
+
+- Various changes to support the Hydra 2.0 transition:
+  - The (numeric) prim id is now computed by a filtering scene index, 
+    `HdsiPrimIdSceneIndex`, rather than within the HdRenderIndex.  
+    Applications can retrieve the prim id from the terminal scene index rather 
+    than `HdRenderIndex::GetRprimPathFromPrimId()`.
+  - In the future, render settings will be transported in-band through scene 
+    indices. As preparation, `HdRenderDelegateAdapterRenderer` translates render 
+    settings in the terminal scene index to 
+    `HdRenderDelegate::SetRenderSettings` calls.
+  - Added `HdSceneIndexCreateArgsSchema::GetRenderSettingsDescriptors()` so that 
+    a renderer can communicate its supported render settings through 
+    `HdRendererPlugin::GetSceneIndexCreateArgs()`.
+  - We now allow an application or renderer to communicate to plugin scene 
+    indices by passing sceneIndexCreateArgs to 
+    `HdSceneIndexPluginRegistry::AppendSceneIndicesForRenderer`.  
+    An application should forward 
+    `HdRenderer::GetSceneIndexCreateArgs()` to 
+    `HdSceneIndexPluginRegistry::AppendSceneIndicesForRenderer`, possibly after 
+    composing them with its own opinions.
+
+- Added a flag to `HdSceneIndexPrimView` to give paths in lexicographic order to 
+  ensure a deterministic traversal order.
+
+- Added `HdCreateOverlayContainerDataSource` as a universal method to overlay 
+  data sources replacing the older 
+  `HdOverlayContainerDataSource::OverlayedContainerDataSources`. 
+
+- Fixed heap buffer overflow in hioOpenEXR buffer sizing.
+  (PR: [#3332](https://github.com/PixarAnimationStudios/OpenUSD/pull/3332))
+
+- Upgraded vendored OpenEXR core library from 3.2.0 to 3.4.14. 
+  (Issue: [#4186](https://github.com/PixarAnimationStudios/OpenUSD/issues/4186))
+
+- Added `HdInstancingAwareCollectionExpressionEvaluator` to provide 
+  instancing-aware evaluation of collection path expressions. The result object 
+  returned partitions matched prim paths into: non-instance prim paths, 
+  fully/partially matched outer instance prim paths, and instance proxy prim 
+  paths.
+
+- Various selection issues and updates:
+  - Fixed point picking when guides are behind the geometry being picked.
+  - Fixed issue with selecting faces at glancing angles.
+  - Made a change to allow generative procedurals to participate in selection.
+
+- Added a "normalizedSrcRegion" parameter for `HdxPresentTask`, to support 
+  presenting only a subregion of the Hydra render.
+
+- Improved speed of `HdDependencyForwardingSceneIndex::_PrimsRemoved` for large 
+  notice sizes. 
+  (Issue: [#4157](https://github.com/PixarAnimationStudios/OpenUSD/issues/4157), 
+   PR: [#4160](https://github.com/PixarAnimationStudios/OpenUSD/pull/4160))
+
+- Removed noexcept keyword from `HdDataSourceAllocator`, to let exceptions (e.g. 
+  from USD) percolate up without crashing Hydra.
+
+- Re-enabled testHdSortedIds on Windows & macOS.
+  (Issue: [#1688](https://github.com/PixarAnimationStudios/OpenUSD/issues/1688))
+
+- Enabled EXR testing on Windows.
+
+### UsdImaging
+
+- Fixed the native instance aggregation scene index to aggregate instances that
+  refer to prims outside the instance, such as a skeleton in a sibling instance.
+  `model:modelPath` is now provided as a per-instance primvar, so each instance
+  keeps its own value after aggregation.
+  (Issue: [#4124](https://github.com/PixarAnimationStudios/OpenUSD/issues/4124))
+
+- `UsdImagingDataSourceCamera::GetNames()` now reflects the names `Get()`
+  supports. Previously this returned UsdGeomCamera schema names without 
+  remapping them to HdCameraSchema names.
+
+- UsdImaging now supports HydraPrimAPI, which provides the attribute 
+  `hydra:expandInstance`. This tells Hydra to recursively expand any scenegraph 
+  instances, useful for debugging instancing issues or facilitating Hydra-side 
+  scene modification incompatible with instancing.
+
+- Updated UsdImagingGLEngine to allow per-prim refineLevel to take effect even 
+  when there isn't a corresponding overall complexity set in 
+  UsdImagingGLRenderParams.
+
+- Added `DecodeIntersections`, a batch version of `DecodeIntersection`.
+
+- For API stability, added a new constructor to `UsdImagingSceneIndex` that 
+  takes a struct that can be extended in the future. In general, the aim is to 
+  make the signatures of scene index constructors consistently follow: 
+  ```
+  MySceneIndex::New([possible input scene,] 
+    container data source /* often sceneIndexCreateArgs */,
+    [possible struct MySceneIndex::MyStruct = {}]). 
+  ```
+  where `MySceneIndex::MyStruct` contains data that is awkward to put into the 
+  container data source such as callbacks to insert scene indices. 
+
+- Fixed the transported path expression for collection-based material bindings 
+  to account for re-rooting operations in the instancing implementation. 
+  (Issue: [#4104](https://github.com/PixarAnimationStudios/OpenUSD/issues/4104))
+
+- Added a render pass prune scene index plugin that is registered for all 
+  renderers that configures the `HdsiRenderPassPruneSceneIndex` to (only) use 
+  the UsdImaging Hydra predicate library with USD predicate support. 
+  Removed/disabled the existing render pass prune scene index plugins in Storm 
+  and HdPrman in favor of this one.
+
+- UsdImaging no longer loads usdExecImaging (and by extension, OpenExec) unless
+  the environment variable `USDIMAGINGGL_ENGINE_ENABLE_EXEC_SCENE_INDEX` is set
+  to 1.  
+
+- Added a "particleField" Hydra schema with kernel information, and augmented 
+  the usdVolImaging code to wire that through from USD.  
+
+- Added batching to nested point instancer prototype propagation to improve 
+  performance for point instancing-heavy scenes. 
+  (Issue: [#4181](https://github.com/PixarAnimationStudios/OpenUSD/issues/4181))
+
+- Parallelized selection seed traversal to speed up selection of large subtrees.
+
+- Responsible ancestor adapters will now be properly discovered across 
+  instancing boundaries. 
+  (Issue: [#2381](https://github.com/PixarAnimationStudios/OpenUSD/issues/2381))
+
+- Fixed several bugs related to draw mode stand-ins that could prevent a 
+  stand-in from being removed from the scene when turning off draw mode. 
+  (Issue: [#4069](https://github.com/PixarAnimationStudios/OpenUSD/issues/4069))
+
+- Replaced deprecated usage of OpenImageIO's `seek_subimage` which clears up 
+  some build warnings with OpenImageIO 3.x.
+
+### Storm
+
+- HgiGLContextArena, which controls caching of framebuffer objects, no longer 
+  requires calls to GarbageCollect, framebuffers are cleared on HgiGLTexture 
+  deletion.
+
+- Added `GetDetailedResourceAllocation` to HdResourceRegistry, which derived 
+  classes can override to return detailed resource allocation information, 
+  otherwise returns the same information as `GetResourceAllocation`.
+
+- Fixed possible OOB shader access for basis curves when patch vertex count was 
+  less than 4.
+  (PR: [#4147](https://github.com/PixarAnimationStudios/OpenUSD/pull/4147))
+
+- Connected `HdStSimpleLightingShader`'s max shadows to `HgiCapabilities`' max 
+  samplers. Fixes a crash when using M1 hardware.
+  (Issue: [#4114](https://github.com/PixarAnimationStudios/OpenUSD/issues/4114))
+
+- Added `defaultTransparencyMode` to Storm render settings, which decides which 
+  material tag is applied for default materials using `displayOpacity`.
+
+- Scene-defined render pass cameraVisibility and renderVisibility rules are now 
+  applied to explicit point instancers in Storm.
+
+- Added support for color grading, animated materials, and unlit materials for 
+  back plates in Storm. 
+
+- Various changes for native implicit surface support in Storm:
+  - Added an environment variable for enabling all supported 
+    native implicit surfaces: `HDST_ENABLE_NATIVE_IMPLICITS`. Removed 
+    `HDST_ENABLE_NATIVE_SPHERES`. Renamed 
+    `HdStRenderDelegate::IsEnabledNativeSphereRenderingSupport` to 
+    `IsEnabledNativeImplicitsRenderingSupport`.
+  - Added support for native cones, cylinders, and capsules.
+  - Implemented conservative depth writes and correct behavior for standard clip 
+    planes, user-defined clip planes, and orthographic projections for native 
+    implicit surfaces.
+  - Added Metal compatibility for native implicit surfaces.
+
+- Modified Storm implicit surface rendering architecture to be scalable for 
+  arbitrary implicit surfaces.
+
+- Fixed integer overflow on maximum buffer size in Storm. 
+  (PR: [#4063](https://github.com/PixarAnimationStudios/OpenUSD/pull/4063))
+
+- Added a mechanism to include control flow attributes in glslfx shaders.
+
+- Disabled depth-slope for points and lines in HgiMetal. 
+  (PR: [#4193](https://github.com/PixarAnimationStudios/OpenUSD/pull/4193))
+
+- Added correct MTLBuffer upcast type for didModifyRange call in HgiMetal. 
+  (PR: [#4112](https://github.com/PixarAnimationStudios/OpenUSD/pull/4112))
+
+- Fixed double precision mat4 conversion bugs in simpleLighting.glslfx.
+
+- Fixed Skydome task bug when using primId visualization. 
+  (PR: [#4090](https://github.com/PixarAnimationStudios/OpenUSD/pull/4090))
+
+- Enabled a large number of imaging tests on macOS and Windows: 
+  in gf, hdSt, hdx, usdImagingGL, testusdview, usdrecord, usdAppUtils.
+
+- Fixed several shader compilation errors in HgiMetal, including several basis 
+  curves draw modes.
+
+- Removed deprecated classes in Glf: `GlfTexture`, `GlfDrawTarget`, 
+  `GlfBindingMap`, and `GlfUniformBlock`.
+
+- Moved remaining "Glf" shader resources into hdSt.
+
+- Changed render pass state buffer to always include `alphaThreshold` for a more 
+  consistent layout.
+
+- Updated meshes and basis curves to include the usage flag (in particular 
+  "SizeVarying") in the topology instance hash, to prevent thrashing usage 
+  bits/aggregation with dynamic topologies.
+
+- Added support for `HgiVertexBufferStepFunctionPerInstance`. 
+  (Issue: [#4043](https://github.com/PixarAnimationStudios/OpenUSD/issues/4043), 
+   PR: [#4045](https://github.com/PixarAnimationStudios/OpenUSD/pull/4045))
+
+- Fixed a bug that broke selection highlighting for objects with translucent 
+  materials.
+
+- Skip allocating buffers for clip planes when clip planes are not supported by 
+  the hgi backend. 
+
+- Added support for stage visibility to `HdStBindingRequest`, allowing bindings 
+  to be limited to specific stages. 
+  (PR: [#3668](https://github.com/PixarAnimationStudios/OpenUSD/pull/3668))
+
+### RenderMan Hydra Plugin
+
+- Added hdPrman support for SdfPath-valued primvars, and for SdfPath and
+  SdfAssetPath array instance primvars.
+
+- Scene-defined render pass cameraVisibility and renderVisibility rules are now 
+  applied to explicit point instancers in HdPrman.
+
+- HdPrman now defines a fallback surface material and bindings using a new scene
+  index plugin. This makes the fallback material visible in the Hydra Scene 
+  Debugger, as well as ensuring that it receives rendering colorspace support.
+
+- HdPrman now does a more correct job of validating expected primvar array size 
+  using the newly added elementSize field in `HdPrimvarDescriptor`.
+
+- HdPrman now only sets `user:hydra:doubleSided` when required, to minimize 
+  attribute overhead.
+
+- Fixed a bug where non-color AOV's would receive the rendering colorspace 
+  display filter transform.
+
+- Fixed undefined behavior in HdPrman_Light due to returning a pointer to 
+  temporary callstack storage.
+
+- Fixed an issue where time-varying attributes (including strings with the $F 
+  token) on sample filters, display filters, and integrators were not evaluated 
+  at the correct time in H21.0.
+
+- Stop claiming 'mtlx' in the hdprman shader translator. This was causing other 
+  renderers to pick up RenderMan-specific shaders they cannot render.
+
+- Extended MatfiltMaterialX to handle ND_surface_unlit so hdPrman can render 
+  SideFx 'mtlx' visualizer shader.
+
+- Added support for the H22 'hvisualize' render context for Houdini's viewport 
+  so hdPrman can render 'ri' and 'mtlx' visualizer shaders.
+
+- Added support for husk's "autotile" flag.
+
+- Added support for upcoming RenderMan 28 light options to match UsdLux
+  semantics. When building against RenderMan 28, distant lights turn on 
+  "Spherical Area Normalization" and are area normalized when angle is 0, while 
+  disk, rect, sphere, and cylinder lights turn on "Directional Cone Attenuation" 
+  and default to 180 degree cone angle.
+
+- Made a change to wire activate light path listener from scene description.
+
+- MaterialX materials such as standard_surface and OpenPBR now render natively 
+  with XPU using its MaterialX BSDF and combiner nodes. Arbitrary networks of 
+  MaterialX BSDFs are also supported. These are still mapped to PxrSurface for 
+  RIS. Set `HD_PRMAN_ENABLE_IMPLEMENTATION_GRAPH=0` to restore the previous 
+  behavior for XPU.
+
+- Added support for the USD camera exposure setting.
+
+- Significantly sped up translation of MaterialX materials with MaterialX 1.39 
+  and later.
+
+- Fixed render region framing for RIS and XPU in both the Houdini Solaris 
+  viewport and the render gallery.
+
+- Fixed the interactive denoiser to route AOVs through a separate denoised 
+  framebuffer, so denoised output is preserved between passes and raw data is 
+  shown until the denoiser first fires.
+
+- Fixed enableColorTemperature having no effect on portal lights when the 
+  renderingColorSpaceSceneIndexPlugin was not also active.
+
+- Fixed a crash when a mesh light had a light shader other than PxrMeshLight.
+
+- Fixed a bug that could cause images rendered with the legacy batch render spec 
+  path to be output at the incorrect frame size.
+
+- Updated HdPrmanCamera to read dofAspect from HdCameraSchema in addition to the 
+  existing `inputs:ri:dofaspect` defined in the usdRiPxr schemas.
+
+- Added support for `dice:referencecamera` on geometry, referencing any scene 
+  camera. All scene cameras are now sent to RenderMan and are identified by 
+  their full Hydra scene paths.
+
+### OpenExec
+
+- OpenExec now restricts pointer types that can be used as computation result 
+  types, to avoid patterns that can enable concurrency hazards or thwart the 
+  exec system's ability to correctly cache and invalidate computed results.
+
+- Fixed a bug where `ExecUsdRequest` remained valid after all its value keys had
+  expired.
+
+### usdupdatecrate
+
+- Changed `usdupdatecrate` to preserve file mode and group by default.
+  Preserving the file owner, which typically requires root, is now a separate
+  option that is off by default.
+
+### usdview
+
+- Fixed an issue where usdview would not refresh after selection changes on 
+  Windows.
+
+- Updated usdview to use `UsdUIObjectHints` to query displayName metadata so 
+  that we will process either the new or deprecated forms.
+
+- Replaced camera mask and HUD GL drawing with QPainter.  
+
+### Documentation
+
+- Added user docs for some UsdGeom schemas (Boundable, Gprim, Imageable, 
+  Xformable, Sphere). 
+  (PR: [#3836](https://github.com/PixarAnimationStudios/OpenUSD/pull/3836))
+
+- Updated USDZ specification doc to clarify that nesting usdz is allowed. 
+  (Issue: [#4200](https://github.com/PixarAnimationStudios/OpenUSD/issues/4200))
+
+- Various doc fixes.
+  (PR: [#4280](https://github.com/PixarAnimationStudios/OpenUSD/pull/4280),
+   [#4281](https://github.com/PixarAnimationStudios/OpenUSD/pull/4281),
+   [#4289](https://github.com/PixarAnimationStudios/OpenUSD/pull/4289))
+
+<details open>
+  <summary><b>Previous Releases</b></summary>
+
+## [26.08] - 2026-07-20
+
+We anticipate moving to the 
+[VFX Reference Platform CY2025](https://vfxplatform.com) in the next release of 
+OpenUSD.
+
+### Build
+
+- Deprecated support for Python 3.9 and 3.10
+
+- Increased minimum CMake version to 3.27
+  (PR: [#4111](https://github.com/PixarAnimationStudios/OpenUSD/pull/4111))
+
+- Python modules are now installed under `lib/pythonX.Y/site-packages` on Linux 
+  and MacOS and `Lib/site-packages` on Windows by default. This location can be
+  customized via the `--python-install-dir` argument in build_usd.py or 
+  `PXR_PYTHON_INSTALL_DIR` when running cmake. 
+  (Issue: [#30](https://github.com/PixarAnimationStudios/OpenUSD/issues/30))
+
+- build_usd.py updates:
+  - Updated to build with MaterialX 1.39.5.
+  - Log command exit time and return code for diagnostic purposes. 
+    (PR: [#3950](https://github.com/PixarAnimationStudios/OpenUSD/pull/3950))
+  - Updated zlib, jpeg-turbo, and tiff dependencies to latest stable versions. 
+    (PR: [#3076](https://github.com/PixarAnimationStudios/OpenUSD/pull/3076))
+  - Added support for Visual Studio 2026. 
+    (Issue: [#3968](https://github.com/PixarAnimationStudios/OpenUSD/issues/3968), 
+     PR: [#3969](https://github.com/PixarAnimationStudios/OpenUSD/pull/3969))
+
+- Enabled building as an Apple Framework or XCFramework. These build OpenUSD as 
+  a monolithic shared library with TBB and OpenSubdiv linked as static 
+  libraries. Framework builds are enabled by default for embedded Apple OS 
+  builds and can be toggled via the `PXR_BUILD_APPLE_FRAMEWORK` option when 
+  running cmake or the `--build-apple-framework` flag when running build_usd.py. 
+  See README.md for more details.
+  (PR: [#3713](https://github.com/PixarAnimationStudios/USD/pull/3713), 
+   [#3715](https://github.com/PixarAnimationStudios/USD/pull/3715))
+
+- The pxrConfig.cmake package configuration file no longer requires consumers to 
+  use the exact same Python patch version as what was used during the initial 
+  build. 
+  (PR: [#3759](https://github.com/PixarAnimationStudios/OpenUSD/pull/3759))
+
+- Added support for applying ctest labels to tests in `pxr_register_test` for 
+  use in CI and other contexts. 
+  (PR: [#4054](https://github.com/PixarAnimationStudios/OpenUSD/pull/4054), 
+   [#4055](https://github.com/PixarAnimationStudios/OpenUSD/pull/4055))
+
+- Executables now explicitly link against Python when 
+  `PXR_PY_UNDEFINED_DYNAMIC_LOOKUP` is enabled to avoid missing symbol errors. 
+  (Issue: [#2371](https://github.com/PixarAnimationStudios/OpenUSD/issues/2371), 
+   [#2568](https://github.com/PixarAnimationStudios/OpenUSD/issues/2568), 
+   [#3031](https://github.com/PixarAnimationStudios/OpenUSD/issues/3031), 
+   PR: [#3577](https://github.com/PixarAnimationStudios/OpenUSD/pull/3577))
+
+- Various fixes and cleanup in the build system. 
+  (PR: [#3941](https://github.com/PixarAnimationStudios/OpenUSD/pull/3941), 
+   [#3940](https://github.com/PixarAnimationStudios/OpenUSD/pull/3940))
+
+- Various fixes for compiler warnings and errors.
+  (PR: [#3955](https://github.com/PixarAnimationStudios/OpenUSD/pull/3955),
+   [#4031](https://github.com/PixarAnimationStudios/OpenUSD/pull/4031),
+   [#4032](https://github.com/PixarAnimationStudios/OpenUSD/pull/4032), 
+   [#4036](https://github.com/PixarAnimationStudios/OpenUSD/pull/4036), 
+   [#4038](https://github.com/PixarAnimationStudios/OpenUSD/pull/4038),
+   [#4071](https://github.com/PixarAnimationStudios/OpenUSD/pull/4071))
+
+- Avoid using homebrew-installed dependencies when building OpenImageIO
+  (Issue: [#3870](https://github.com/PixarAnimationStudios/OpenUSD/issues/3870))
+
+### USD
+
+- **Important**: As part of the process to deprecate binary `.usd` and `.usdc`
+  files older than version 0.8.0, the `PXR_USDC_EMIT_DEPRECATION_WARNINGS`
+  environment variable is now enabled by default.
+
+- **Important**: Added the `usdupdatecrate` utility for updating older `.usd`
+  and `.usdc` binary files to newer versions. See 
+  [FAQ page entry](https://openusd.org/release/usdfaq.html#how-do-i-update-deprecated-and-obsolete-usd-assets)
+  for more details. 
+
+- Improved async-signal-safety in `libArch` crash handling code.
+
+- Added support for long filenames on Windows to `arch/fileSystem.h` routines.
+  (PR: [#2239](https://github.com/PixarAnimationStudios/OpenUSD/pull/2239))
+
+- Stubbed out `TfPyLock` to do nothing in Python-disabled builds, so calling code
+  can use TfPyLock transparently whether Python support is enabled or not. (PR:
+  [#4068](https://github.com/PixarAnimationStudios/OpenUSD/pull/4068))
+
+- Changed `TfDiagnosticTrap::Dismiss()` to re-post trapped `TfErrors`, not just
+  re-report them. This lets `TfErrorMark`s active at the time of dismissal
+  catch them. Changed `libWork` dispatcher & loops utilities to use 
+  `TfDiagnosticTrap` and `TfDiagnosticTransport` to uniformly convey all 
+  diagnostics back to the calling/waiting thread.
+
+- Various `TsSpline` updates:
+  - Added API for truncation, time scaling, and concatenation.
+  - Added optional `TsExtrapolation` parameter `loopBoundaryTime` for looped 
+    extrapolation.
+  - Added GfTimeCode value type support.
+  - Redefined value offset for TsSpline pre-extrapolation repeat looping to 
+    (last knot preValue - first knot preValue) and post-extrapolation repeat 
+    looping to (last knot value - first knot value).
+  - Deprecated `TsSpline::SetTimeValued` in favor of using native GfTimeCode 
+    value type during spline construction.
+  - Deprecated now-ambiguous `TsExtrapolation` constructor that takes 
+    `TsExtrapMode` and "double".
+  - Fixed `TsSpline` evaluation using knot preTangent width, which was 
+    previously flipped.
+  - Fixed TsSpline breakdown in bezier segments.
+
+- Removed tsTest framework from ts C++ library to ensure ABI compatibility 
+  between builds with and without tests enabled. 
+  (PR: [#4060](https://github.com/PixarAnimationStudios/OpenUSD/pull/4060))
+
+- Added optimized support for constructing and assigning `VtValue` with rvalue
+  held-types, moving them into internal storage.
+
+- Added the ability for types outside `Vt` to register for `VtVisitValue` &
+  `VtVisitValueType` dispatch.
+
+- Added `VtDictionary::insert_or_assign` and `VtDictionary::try_emplace`.
+
+- Replaced SdfTimeCode with GfTimeCode. SdfTimeCode continues to work as an 
+  alias for GfTimeCode but is deprecated and will be removed in a subsequent 
+  release.
+
+- Added a custom glob-pattern matcher for `SdfPathExpression`, yielding 5x-20x
+  speedups over the previous implementation in microbenchmarks.
+
+- Split `SdfLayer::Export()` and `Save()` cleanly into distinct code paths, and
+  stopped treating `Export(this-resolved-path)` as `Save()`.
+
+- Bumped .usda file format version to 1.3 and crate file format version to 
+  0.15.0 to support updates for spline loopBoundaryTime and GfTimeCode value 
+  type support.
+
+- Allow `SdfPathExpression::ReplacePrefix` to accept empty paths as the new 
+  prefix. If the new prefix is empty, expression references and path patterns 
+  containing the old prefix will be removed from the returned path expression.
+
+- Numerous performance optimizations for composition aimed at asset structures 
+  involving deep chains of references, inherits, and relocates. In one 
+  particularly heavy production rig, load time dropped from 8 minutes to 98 
+  seconds (-80%) and memory usage dropped from 4.7GB to 1.7 GB (-63%).
+
+- Added notice dispatch for dynamic validator/suite registration in
+  UsdValidationRegistry. For plugin validators and suites, registry
+  initialization is sufficient for clients to query their metadata, but for
+  dynamically registered validators/suites, clients can listen to these notices
+  to discover newly registered validators or suites and update their UI or
+  validation context accordingly.
+
+- UsdNamespaceEditor is officially ready for use. This release includes the 
+  following updates:
+  - Added namespace editing support for path expressions. This also allows for 
+    path-bearing field fixup on prims. Previously it was for properties only.
+  - Enabled path-bearing field fixup (target paths, path expressions) in 
+    dependent stages.
+
+- Various value clip related changes:
+  - Added spline support to value clips.
+  - Fixed bug where querying attribute values at +/- inf would cause a failed 
+    verify if the values came from value clips.
+  - Fixed bug where value blocks in value clip manifests were ignored if the 
+    `primPath` value in the `clips` dictionary differed from the path of the
+    prim where the dictionary was authored.
+
+- `UsdNotice::ObjectsChanged::GetChangedFields` now includes the "timeSamples" 
+  field when changing an attribute's time samples.
+
+- Made `UsdAttribute::SetSpline` a const method for consistency.
+
+- Various fixes to usdGenSchema:
+  - Fixed a bug in usdGenSchema so that it now correctly uses the tokensPrefix, 
+    if set, in the generatedSchema.module.h.
+    (Issue: [#4018](https://github.com/PixarAnimationStudios/OpenUSD/issues/4018))
+  - Fixed bug where usdGenSchema would error out if an "extraPlugInfo" 
+    dictionary in a schema.usda file contained an array of values.
+
+- Added a new `matches_regex` function for use in variable expressions. This 
+  function uses regular expressions to perform pattern matching and supports the
+  extended POSIX regular expression grammar. It can operate on a single string 
+  or array of strings.
+
+- Fixed testUsdCreateProperties to verify authored path only in order to avoid
+  any false positives.
+  (Issue: [#4094](https://github.com/PixarAnimationStudios/OpenUSD/issues/4094), 
+   PR: [#4123](https://github.com/PixarAnimationStudios/OpenUSD/pull/4123))
+
+- Added `usdzUtils.UsdzScanIterator` for fast read-only iteration & inspection
+  of .usdz package contents, and `usdzUtils.UsdzUpdateIterator` for modifying
+  .usdz packages.
+
+- Fixed an issue that could potentially result in a large amount of warnings 
+  about failing to resolve paths being omitted when creating USDZ files or 
+  localizing assets.
+
+- UsdUtils dependency related functions now evaluate expression variables in 
+  asset paths.
+
+- Removed previously deprecated UsdUtils.ComplianceChecker. Clients are expected
+  to migrate to the UsdValidation framework.
+
+- Various fixes with UsdGeomSubset validation.
+  (Issue: [#4061](https://github.com/PixarAnimationStudios/OpenUSD/issues/4061))
+
+- Updated UsdGeomLinearUnits to include "decimeters" as a valid unit.
+  (PR: [#4059](https://github.com/PixarAnimationStudios/OpenUSD/pull/4059))
+
+- Added back plate support to USD. More details can be found in the 
+  [back plate proposal](https://github.com/PixarAnimationStudios/OpenUSD-proposals/tree/main/proposals/back-plates).
+  (Issue: [#1939](https://github.com/PixarAnimationStudios/OpenUSD/issues/1939))  
+
+- Implemented Level-of-Detail schemas as described in the proposal 
+  [Level of Detail (LOD) API for USD](https://github.com/PixarAnimationStudios/OpenUSD-proposals/tree/main/proposals/level-of-detail). Support for LOD must 
+  be implemented in the renderer. Hydra support is under development.
+
+- Added UsdProfiles, which provides infrastructure for capability-based profile
+  compatibility queries in USD scenes. Profiles represent named, coherent sets 
+  of capabilities for a specific platform or pipeline target, such as a 
+  versioned studio release target or a platform conformance level. Profiles 
+  allow content authors to declare on behalf of a consumer what capabilities are 
+  necessary to work with the content. See 
+  [USD Profiles proposal](https://github.com/PixarAnimationStudios/OpenUSD-proposals/blob/main/proposals/profiles/README.md)
+  for more details.
+
+- Updated UsdLuxLightFilter to respect UsdShadeConnectableBehavior encapsulation
+  rules. Previously we allowed connecting a light filter across multiple lights, 
+  which breaks encapsulation. This is now disallowed and checked for via a new
+  validator in the usdLuxValidators plugin.
+  (Issue: [#3908](https://github.com/PixarAnimationStudios/OpenUSD/issues/3908))
+
+- Fixed UsdPhysics parsing utility to correctly parse `primvars:width` for 
+  Points colliders. Previously, the parsing utility would only look for the 
+  native widths attribute.
+  (PR: [#4089](https://github.com/PixarAnimationStudios/OpenUSD/pull/4089))
+
+- Added `HydraRenderPassAPI`, an API schema on UsdRenderPass with a 
+  hydra:rendererName attribute designating a Hydra renderer plugin if not 
+  otherwise specified.
+
+- Added more validators to UsdPhysicsValidators:
+  - Plane colliders cannot be attached to dynamic rigid bodies.
+  - Joints body relationships must point to Xformable prims, and at least one 
+    body relationship must have an enabled RigidBodyAPI.
+    (PR: [#4089](https://github.com/PixarAnimationStudios/OpenUSD/pull/4089))
+
+### Hydra
+
+- Various Hydra 2.0 related changes:
+  - Renamed arguments used to create scene indices or renderers to 
+    "scene index create args" and "renderer create args", respectively. For
+    example, `UsdImagingUsdSceneIndexInputArgsSchema` is now 
+    `UsdImagingSceneIndexCreateArgsSchema`, 
+    `HdRendererPlugin::GetSceneIndexInputArgs()` is now 
+    `HdRendererPlugin::GetSceneIndexCreateArgs()`.
+  - Now consistently using `HdRendererCreateArgsSchema` for   
+    `HdRendererPluginRegistry::GetDefaultPluginId`, 
+    `HdRendererPlugin::IsSupported`, `HdRendererPlugin::CreateRenderer`, and 
+    `HdRenderDelegateAdapterRenderer::HdRenderDelegateAdapterRenderer`. Old
+    overloads removed.
+  - Implemented `HdRendererPlugin::GetSceneIndexCreateArgs()` for all renderers.
+  - Removed `HD_ENABLE_SCENE_INDEX_EMULATION` env vars.
+  - Marked various Hydra 1.0 classes (such as `HdxTaskController`) or methods 
+    (such as methods on `UsdImagingGLEngine`) as deprecated. 
+  - Fixed material interface inputs not updating in Hydra 2.0.
+
+- Renamed `HdRenderIndex` ctors for clarity, deprecating use outside of 
+  emulation.
+
+- `HdsiRenderPassPruneSceneIndex` now prunes instances matched by the prune 
+  collection.
+
+- `HdxPickFromRenderBufferTask` now accounts for camera framing policy when 
+  mapping pick NDC to the framebuffer, resolving incorrect pick results when a 
+  camera mask is applied.
+
+- Added geomSubset path in the log to help with debugging.
+  (PR: [#4073](https://github.com/PixarAnimationStudios/OpenUSD/pull/4073))
+
+- Fixed an issue with native instancing in Hydra.
+  (Issue: [#4040](https://github.com/PixarAnimationStudios/OpenUSD/issues/4040))
+
+- Hydra Scene Browser now shows primType in notice logger.
+
+- Improved Hydra point picking by allowing explicitly setting point sizes and 
+  depth bias in HdxPickTask. 
+
+- Revised the static `::New()` function created by the `HD_DECLARE_DATASOURCE` 
+  macro to use single-allocation of shared pointers via `std::allocate_shared`. 
+  No changes to existing data source implementations are required, but data 
+  source implementors are encouraged to avoid using the new operator to 
+  construct data sources, implementing redundant `::New()` functions, or 
+  exposing public constructors. Use `HD_DECLARE_DATASOURCE_ABSTRACT` only for 
+  data sources with pure-virtual functions not intended for direct instantiation.
+
+- Improved the stability of `HdDataSourceHash()`.
+
+- Added `HdInstanceProxyViewSceneIndex` which unrolls leaf instance prims 
+  that aren't under an instancer prim to present instance proxy prims similar to 
+  a USD instance proxy traversal.
+
+- We now generate a more readable name when registering the terminal scene index 
+  with the `HdSceneIndexNameRegistry` in backend emulation.
+
+- HdMtlx node names generated by `HdMtlxCreateNameFromPath` now use the full 
+  path to prevent naming conflicts.
+
+### UsdImaging
+
+- Added cardVisibility to UsdGeomModelAPI to allow invising cards in the stage's 
+  upAxis direction.
+
+- Fixed regression which could produce incorrect blend shape weights. 
+  (PR: [#4126](https://github.com/PixarAnimationStudios/OpenUSD/pull/4126))
+
+- Made a change to not dirty a material if the only changes are UI changes on a 
+  descendant prim.
+
+- Added support for time-varying render settings and render product attributes.
+
+- `UsdImagingRerootingSceneIndex` uses a `PcpMapFunction` for more comprehensive 
+  namespace remapping capabilities.
+
+- `UsdImagingDataSourceAssetPathAttribute` keeps a single-entry cache for 
+  `shutterOffset==0.0`, to prevent repeated invocation of the path resolver for 
+  SdfAssetPath-valued material parameters when updating materials in response to 
+  invalidation.
+
+- Made a change to send invalidation when a material terminal connection is 
+  changed from one shader prim to another.
+  (PR: [#4053](https://github.com/PixarAnimationStudios/OpenUSD/pull/4053))
+
+- Made a change to no longer send invalidations on materials when an xform is 
+  changed.
+  (PR: [#4088](https://github.com/PixarAnimationStudios/OpenUSD/pull/4088))
+
+- UsdImagingDataSourcePointInstancer skips emitting prototypes into Hydra when 
+  every instance is made inactive via inactiveIds metadata. 
+
+- Made a fix for proxy path translation when point instancers and scenegraph 
+  instances are interleaved.
+  (Issue: [#4056](https://github.com/PixarAnimationStudios/OpenUSD/issues/4056))
+
+- Added guards against dependency cycles among UsdGeomPointInstancer prototypes.
+  (Issue: [#942](https://github.com/PixarAnimationStudios/OpenUSD/issues/942))
+
+- Made a fix to avoid a crash when numJoints == 0.
+  (Issue: [#1037](https://github.com/PixarAnimationStudios/OpenUSD/issues/1037))
+
+- Reworked the logic of the instanceProxyPathTranslationSceneIndex
+  (Issue: [#4056](https://github.com/PixarAnimationStudios/OpenUSD/issues/4056), 
+   PR: [#4058](https://github.com/PixarAnimationStudios/OpenUSD/pull/4058))
+
+- Introduced `UsdImagingSceneIndex` which encapsulates the chain of scene 
+  indices created by UsdImaging in favor of the deprecated 
+  `UsdImagingCreateSceneIndices`.
+
+- Removed `USDIMAGINGGL_ENGINE_ENABLE_SCENE_INDEX_OBSERVER_RENDERER` env var.
+  
+- Fixed various inconsistencies in how instances were indexed between the
+  `HdxSelectionSceneIndexObserver` and the `UsdImagingSelectionSceneIndex`.
+
+- Implemented usdExecImaging scene index, which overlays the xforms of 
+  `ExecIrJointScope` guides and UsdGeomXformable prims with values computed by 
+  OpenExec.
+  - The scene index must be enabled by setting an environment variable
+    `USDIMAGINGGL_ENGINE_ENABLE_EXEC_SCENE_INDEX=1`.
+  - UsdGeomXformable prims can be excluded from the scene index by setting
+    `USDEXECIMAGING_ENABLE_USDGEOM_XFORMABLE_ADAPTER=0`.
+
+- Added UsdImagingMotionAPIAdapter. UsdGeom's MotionAPI can now be applied to 
+  arbitrary prims, with MotionAPI parameters available in Hydra.
+  (PR: [#3974](https://github.com/PixarAnimationStudios/OpenUSD/pull/3974))
+
+- Improved the stability of propagated instance prototype paths.
+
+- Added support for evaluating the set of USD predicate functions in 
+  `UsdGetCollectionPredicateLibrary()`.
+
+- Fixed a bug in querying the child prim paths of an instance proxy prim path.
+
+### Storm
+
+- Storm now applies the active render pass visibility collection to instances.
+
+- Added initial back plate support. Features not yet supported in Storm: 
+  visibility toggles, opacity, color grading, depth map, animated materials, 
+  unlit materials.
+
+- Performance improvements in order-independent transparency shader compilation 
+  and buffer layout.
+
+- Added option to further decrease OIT memory use by packing transmission, 
+  depth, and color, with some precision loss. Set environment variable 
+  `HDX_ENABLE_OIT_PACKED_DATA` true to enable OIT packing. Disabled by default.
+  (PR: [#3888](https://github.com/PixarAnimationStudios/OpenUSD/pull/3888))
+
+- Added an HdSt rprim and shaders for rendering spheres natively in Storm using 
+  a billboarded quad. This feature is guarded by the 
+  `HDST_ENABLE_NATIVE_SPHERES` env var.
+
+- Enabled by default the use of fragment shader barycentric coordinates for 
+  sampling of texture coordinates and other surface parameterization. This 
+  previously was enabled by default for Metal and now also for Vulkan and OpenGL.
+
+- Fixed evaluation of displacement shading on triangulated quads for Vulkan and 
+  OpenGL.
+
+### RenderMan Hydra Plugin
+
+- Added RenderMan energy filter support to Hydra, UsdImaging, and HdPrman. 
+  Energy filters (new in RenderMan 27) apply per-filter multipliers and LPE 
+  expressions to gathered energy, enabling effects like color grading or 
+  selective energy clamping on specific light path expressions.
+
+- Made a change to generate stable and legible identifiers for the id, id2, and 
+  identifier attributes.
+
+- Made a change to apply the active render pass collections to instances, 
+  including matte, cameraVisibility, and renderVisibility. This currently only 
+  works for outer-most instances.
+
+- Adjusted plugin order so implicit surfaces can be both consumed by and 
+  produced by HdGp procedurals, and be tessellated subsequently.
+
+- Disabled parallel sprim sync for display filters and sample filters because 
+  the underlying HdPrmanRenderParam code is not safe for concurrent access.
+
+- Unified type dispatch for material parameters and object attributes, fixing 
+  certain less common cases such as arrays of integer GfVec types.
+
+- Added ability to allow interactive rendering using a RenderSettings prim. 
+
+- Fixed a bug that prevented logging of progress messages during batch renders.
+
+- Fixed a bug that could cause nested instanced lights to become frozen.
+
+- Fixed a bug that caused a spurious warning about grouping:membership being 
+  unsupported in prototype groups (nested instancing).
+
+- RtxHioImage plugin will now use the texture's authored mip pyramid when 
+  present.
+
+- Removed legacy MeshLightAdapter and VolumeLightAdaptor from HdPrman.
+
+- Restored user-authored grouping:membership on lights.
+
+- Fixed a bug where instanced lights were not correctly updated interactively 
+  following a transform.
+
+- Removed "hider:type" in interactive mode to prevent a crash if set to "bake".
+
+- Finalized the mesh light's Sprim before its Rprim to avoid Riley warning 
+  W01001.
+
+- We no longer issue R10043 `__lightFilterParentShader unknown or mismatched 
+  input parameter` error if light filter is not PxrBarnLightFilter, 
+  PxrCookieLightFilter or PxrGoboLightFilter.
+
+- Fixed a bug that caused the camera aspect ratio conform policy not to work in 
+  H21 Solaris' viewport.
+
+- Added support for ri:dofaspect.
+
+- Made updates to get projection working in H22 Solaris' viewport.
+
+- Fixed a crash when projection prim isn't valid.
+
+- Add Rendering and Display Color Space Scene Index Plugins to convert colors 
+  from source color spaces into the rendering color space, and the rendering 
+  color space into the display color space.
+
+- Added UsdTransformColor OSL shader to support color space conversion.
+
+- Added support to nano color for the G24Rec709 color space.
+
+### OpenExec
+
+- OpenExec invertible rigs support.
+
+  OpenExec now supports invertible rigs functionality, useful for posing model 
+  skeletons for animation authoring workflows where invertibility and switching 
+  between rigs is important. Controllers and computations are provided to allow 
+  for forward computed pose transforms from inputs, as well as inverting from 
+  pose transforms to inputs. 
+
+  Note that the pertinent schemas and APIs are limited in functionality, subject 
+  to change, and not yet ready for production use.
+
+  This release includes the following features to support invertible rigs:
+  - The IrJointScope schema which hosts the attributes that represent an 
+    invertible rig's inputs and outputs.
+  - The IrFkController schema poses a joint scope according to scalar FK inputs.
+  - The IrSwitchController schema controls which of several rigs are active at a 
+    given time.
+
+- Added a new example "irExample" demonstrating invertible rigs functionality. 
+  Includes a plugin for usdview that allows authoring to avars and switching 
+  between rigs with compensation. Plugin can be enabled by setting the
+  `USDVIEW_ENABLE_OPENEXEC_DEMO_PLUGIN` env var to 1. Documentation is
+  [available here](https://openexec-invertiblerigs.pixar.com/).
+
+- Allow general callable objects, including lambdas with capture, as computation 
+  callbacks. Before, only function pointers were allowed. Callbacks must be pure 
+  functions that are safe to invoke in parallel and can only access input values 
+  through the `VdfContext` parameter.
+
+- Added core exec support for connection dataflow over a single connection. Note 
+  that multiple connections, or a single connection that targets any object 
+  other than a valid attribute of the same type are not yet supported. In any of
+  these unsupported cases, the resulting computed value is the resolved value of 
+  the attribute that owns the connection.
+
+- ExecIr schemas are no longer codeless schemas.
+
+### usdrecord
+
+- usdrecord consults HydraRenderPassAPI for the renderer plugin to use if a 
+  `--renderer` argument is not provided.
+
+- usdrecord reports Tf errors but no longer treats them as fatal unless the 
+  new `--abortOnError` argument is provided.
+
+### usdview
+
+- Made various quality-of-life improvements: Open File dialog starts in the 
+  current file location, a new application icon was added, and PNG icons were 
+  replaced with SVG icons for better scalability.
+  (PR: [#3985](https://github.com/PixarAnimationStudios/OpenUSD/pull/3985))
+
+- Added `--viewportSize` argument for launching with a specific viewport size.
+
+- Fixed Validation Widget to correctly populate all validators, including 
+  non-plugin validators during initialization.
+
+- Updated Validation Widget to listen to notices for dynamic validator/suite
+  registration and update itself to include newly registered non-plugin
+  validators.
+
+- Made various improvements to the Hydra Scene Debugger:
+  - Added a filter box driven by SdfPathExpression or a regular expression that 
+    presents a filtered tree view of the scene.
+  - Added a checkbox that presents an instance proxy view of the scene by 
+    unrolling leaf instance prims that aren't under a point instancer.
+  - Fixed the "Jump to Prim" functionality.
+
+### MaterialX
+
+- Updated default MaterialX version to 1.39.5.
+
+- Refactored HdStMaterialXShaderGen to reduce code duplication.
+  (PR: [#3898](https://github.com/PixarAnimationStudios/OpenUSD/pull/3898))
+
+- Improved support for UsdPrimvarReader with MaterialX in Storm.
+  (PR: [4091](https://github.com/PixarAnimationStudios/OpenUSD/pull/4091))
+
+- Fixed handling of MaterialX Spotlights and light attenuation in Storm.
+
+### Documentation
+
+- Updated contribution guidelines with notes about AI assistance. Incorporates 
+  some clarifications on general guidelines.
+  (PR: [#4027](https://github.com/PixarAnimationStudios/OpenUSD/pull/4027))
+
+- Updated [Time and Animated Values user guide](https://openusd.org/release/user_guides/time_and_animated_values.html) 
+  to include information on value resolution, time samples, splines, and value 
+  clips.
+
+- Various small updates to Namespace Editing user guide.
+
+- Updated the [Preview Surface Spec](https://openusd.org/release/spec_usdpreviewsurface.html) 
+  clarify handling of opacity and opacityMode. 
+
+- Various broken link fixes and updates for using doxygen 1.12.
+
+### Security
+
+- Added safety checks to the `.usdc` reader for malformed oversize array-like
+  reads, and guards to range check arithmetic against possible overflow.
+  [security advisory on github](https://github.com/PixarAnimationStudios/OpenUSD/security/advisories/GHSA-8878-wr6v-j5cm)
+
 ## [26.05] - 2026-04-24
 
 ### Build
@@ -512,9 +1826,6 @@
 - Added documentation of encapsulation rules for UsdLux lights and light 
   filters. 
   (Issue: [#3908](https://github.com/PixarAnimationStudios/OpenUSD/issues/3908))
-
-<details open>
-  <summary><b>Previous Releases</b></summary>
 
 ## [26.03] - 2026-02-24
 

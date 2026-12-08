@@ -25,6 +25,7 @@
 #include "pxr/imaging/hd/material.h"
 #include "pxr/imaging/hd/meshTopology.h"
 #include "pxr/imaging/hd/prefixingSceneIndex.h"
+#include "pxr/imaging/hd/primIdSchema.h"
 #include "pxr/imaging/hd/renderDelegate.h"
 #include "pxr/imaging/hd/renderSettings.h"
 #include "pxr/imaging/hd/repr.h"
@@ -33,6 +34,7 @@
 #include "pxr/imaging/hd/sceneIndexObserver.h"
 #include "pxr/imaging/hd/sceneIndexPrimView.h"
 #include "pxr/imaging/hd/schemaTypeDefs.h"
+#include "pxr/imaging/hd/systemMessages.h"
 #include "pxr/imaging/hd/tokens.h"
 #include "pxr/imaging/hd/topology.h"
 #include "pxr/imaging/hd/types.h"
@@ -83,6 +85,7 @@
 #include "pxr/imaging/hd/sampleFilterSchema.h"
 #include "pxr/imaging/hd/sphereSchema.h"
 #include "pxr/imaging/hd/subdivisionTagsSchema.h"
+#include "pxr/imaging/hd/surfaceSchema.h"
 #include "pxr/imaging/hd/visibilitySchema.h"
 #include "pxr/imaging/hd/volumeFieldBindingSchema.h"
 #include "pxr/imaging/hd/volumeFieldSchema.h"
@@ -150,6 +153,7 @@ HdSceneIndexAdapterSceneDelegate::HdSceneIndexAdapterSceneDelegate(
     SdfPath const &delegateID)
 : HdSceneDelegate(parentIndex, delegateID)
 , _inputSceneIndex(inputSceneIndex)
+, _didAddOrRemovePrimsSinceLastSync(false)
 , _sceneDelegatesBuilt(false)
 , _cachedLocatorSet()
 , _cachedDirtyBits(0)
@@ -357,7 +361,12 @@ HdSceneIndexAdapterSceneDelegate::PrimsAdded(
         _PrimAdded(entry.primPath, entry.primType);
     }
     if (!entries.empty()) {
+        // Clear, rather than only flagging: these are raw pointers to
+        // delegates we do not own, and an entry left here can outlive the
+        // delegate it points at.
+        _sceneDelegates.clear();
         _sceneDelegatesBuilt = false;
+        _didAddOrRemovePrimsSinceLastSync = true;
     }
 }
 
@@ -424,7 +433,12 @@ HdSceneIndexAdapterSceneDelegate::PrimsRemoved(
     }
 
     if (!entries.empty()) {
+        // Clear, rather than only flagging: these are raw pointers to
+        // delegates we do not own, and an entry left here can outlive the
+        // delegate it points at.
+        _sceneDelegates.clear();
         _sceneDelegatesBuilt = false;
+        _didAddOrRemovePrimsSinceLastSync = true;
     }
 }
 
@@ -687,6 +701,26 @@ HdSceneIndexAdapterSceneDelegate::GetDoubleSided(SdfPath const &id)
     HF_MALLOC_TAG_FUNCTION();
     HdSceneIndexPrim prim = _GetInputPrim(id);
 
+    if (prim.primType == HdPrimTypeTokens->basisCurves) {
+        // TODO: We assume all basis curves are double-sided in Hydra. This is
+        //       inconsistent with the USD schema, which allows sidedness to be
+        //       declared on the USD gprim. Note however that sidedness only
+        //       affects basis curves with authored normals (i.e., ribbons).
+        return true;
+    }
+
+    HdSurfaceSchema surfaceSchema =
+        HdSurfaceSchema::GetFromParent(prim.dataSource);
+
+    if (surfaceSchema.IsDefined()) {
+        HdBoolDataSourceHandle doubleSidedDs =
+            surfaceSchema.GetDoubleSided();
+        if (doubleSidedDs) {
+            return doubleSidedDs->GetTypedValue(0.0f);
+        }
+    }
+
+    // Deprecated fallback: read from mesh schema.
     HdMeshSchema meshSchema =
         HdMeshSchema::GetFromParent(prim.dataSource);
     if (meshSchema.IsDefined()) {
@@ -694,12 +728,6 @@ HdSceneIndexAdapterSceneDelegate::GetDoubleSided(SdfPath const &id)
         if (doubleSidedDs) {
             return doubleSidedDs->GetTypedValue(0.0f);
         }
-    } else if (prim.primType == HdPrimTypeTokens->basisCurves) {
-        // TODO: We assume all basis curves are double-sided in Hydra. This is
-        //       inconsistent with the USD schema, which allows sidedness to be
-        //       declared on the USD gprim. Note however that sidedness only
-        //       affects basis curves with authored normals (i.e., ribbons).
-        return true;
     }
     return false;
 }
@@ -1862,6 +1890,7 @@ HdPrimvarDescriptorFromSchema(TfToken const& name, HdPrimvarSchema primvar)
 
     desc.name = name;
 
+    // interpolation
     HdTokenDataSourceHandle interpolationDataSource =
         primvar.GetInterpolation();
     if (!interpolationDataSource) {
@@ -1869,16 +1898,22 @@ HdPrimvarDescriptorFromSchema(TfToken const& name, HdPrimvarSchema primvar)
         desc.interpolation = HdInterpolationCount;
         return desc;
     }
-
     TfToken interpolationToken =
         interpolationDataSource->GetTypedValue(0.0f);
     desc.interpolation =
         Hd_InterpolationAsEnum(interpolationToken);
 
+    // role
     if (HdTokenDataSourceHandle roleDataSource = primvar.GetRole()) {
         desc.role = roleDataSource->GetTypedValue(0.0f);
     }
 
+    // elementSize
+    if (HdIntDataSourceHandle elementSizeDs = primvar.GetElementSize()) {
+        desc.elementSize = elementSizeDs->GetTypedValue(0.0f);
+    }
+
+    // indexed
     desc.indexed = primvar.IsIndexed();
 
     return desc;
@@ -3001,14 +3036,32 @@ HdSceneIndexAdapterSceneDelegate::Sync(HdSyncRequestVector* request)
 void
 HdSceneIndexAdapterSceneDelegate::PostSyncCleanup()
 {
-    if (!_sceneDelegatesBuilt) {
-        return;
+    // Only valid while _sceneDelegatesBuilt: these are raw pointers to
+    // delegates we do not own, and unlike Sync() we must not rebuild here.
+    if (_sceneDelegatesBuilt) {
+        for (auto sd : _sceneDelegates) {
+            if (TF_VERIFY(sd != nullptr)) {
+                sd->PostSyncCleanup();
+            }
+        }
     }
 
-    for (auto sd : _sceneDelegates) {
-        if (TF_VERIFY(sd != nullptr)) {
-            sd->PostSyncCleanup();
+    // Cache eviction strategy:
+    //
+    // If prims were added or removed since the last sync, send a
+    // "dropCaches" system message.  This allows scene indexes to
+    // reclaim storage associated with internal caches supporting
+    // efficient scene population.  If no prims were addded or removed,
+    // leave caches in place in case they are supporting interactive
+    // edit loops (PrimsDirtied).
+    //
+    // This caching strategy may continue to evolve in the future.
+    if (_didAddOrRemovePrimsSinceLastSync) {
+        if (_inputSceneIndex) {
+            _inputSceneIndex->SystemMessage(
+                HdSystemMessageTokens->dropCaches, nullptr);
         }
+        _didAddOrRemovePrimsSinceLastSync = false;
     }
 }
 
@@ -3138,6 +3191,25 @@ HdSceneIndexAdapterSceneDelegate::GetCullStyle(SdfPath const &id)
     }
 
     return result;
+}
+
+int32_t
+HdSceneIndexAdapterSceneDelegate::GetPrimId(SdfPath const &id)
+{
+    TRACE_FUNCTION();
+
+    const HdSceneIndexPrim prim = _GetInputPrim(id);
+    
+    HdPrimIdDataSourceHandle const ds =
+        HdPrimIdSchema::GetFromParent(prim.dataSource)
+            .GetPrimId();
+    if (!ds) {
+        TF_WARN(
+            "No prim id for prim <%s> of type '%s' from terminal scene index.",
+            id.GetText(), prim.primType.GetText());
+        return -1;
+    }
+    return static_cast<int32_t>(ds->GetTypedValue(0.0f));
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE

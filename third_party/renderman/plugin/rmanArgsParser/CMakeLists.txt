@@ -1,6 +1,11 @@
 set(PXR_PREFIX "")
 set(PXR_PACKAGE rmanArgsParser)
 
+set(optionalLibs "")
+if(PXR_VERSION AND PXR_VERSION LESS 2508)
+    list(APPEND optionalLibs ndr)
+endif()
+
 pxr_plugin(rmanArgsParser
     LIBRARIES
         arch
@@ -8,7 +13,9 @@ pxr_plugin(rmanArgsParser
         tf
         vt
         ar
+        sdf
         sdr
+        ${optionalLibs}
 
     PRIVATE_CLASSES
         rmanArgsParser
@@ -23,4 +30,13 @@ pxr_plugin(rmanArgsParser
 
     RESOURCE_FILES
         plugInfo.json
+)
+
+if(NOT TARGET ${PXR_PACKAGE})
+    return()
+endif()
+
+target_include_directories(${PXR_PACKAGE}
+    PRIVATE
+    "${PROJECT_SOURCE_DIR}/third_party/renderman/plugin"
 )

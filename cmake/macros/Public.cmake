@@ -285,47 +285,14 @@ function(pxr_library NAME)
             ${filePath}
         )
 
-        # Read the generated classes
-        file(STRINGS ${filePath} fileContents)
+        _pxr_parse_generated_schema_classes("${filePath}"
+            OUT_PUBLIC_CLASSES generatedPublicClasses
+            OUT_PYTHON_MODULE_FILES generatedPymoduleFiles
+            OUT_RESOURCE_FILES generatedResourceFiles)
 
-        # fileType potential values:
-        # -1: Skip line
-        # 0: Public Classes
-        # 1: Python Module Files
-        # 2: Resource Files
-        set(fileType -1)
-
-        foreach(line ${fileContents})
-            # Determine which section of the generated file we are in.
-            if (${fileType} EQUAL -1)
-                string(FIND ${line} "# Public Classes" found)
-                if (NOT ${found} EQUAL -1)
-                    set(fileType 0)
-                    continue()
-                endif()
-            elseif(${fileType} EQUAL 0)
-                string(FIND ${line} "# Python Module Files" found)
-                if (NOT ${found} EQUAL -1)
-                    set(fileType 1)
-                    continue()
-                endif()
-            elseif(${fileType} EQUAL 1)
-                string(FIND ${line} "# Resource Files" found)
-                if (NOT ${found} EQUAL -1)
-                    set(fileType 2)
-                    continue()
-                endif()
-            endif()
-
-            # Depending on the file type, append to the appropriate list.
-            if (${fileType} EQUAL 0)
-                list(APPEND args_PUBLIC_CLASSES ${line})
-            elseif(${fileType} EQUAL 1)
-                list(APPEND args_PYMODULE_CPPFILES ${line})
-            elseif(${fileType} EQUAL 2)
-                list(APPEND args_RESOURCE_FILES ${line})
-            endif()
-        endforeach()
+        list(APPEND args_PUBLIC_CLASSES ${generatedPublicClasses})
+        list(APPEND args_PYMODULE_CPPFILES ${generatedPymoduleFiles})
+        list(APPEND args_RESOURCE_FILES ${generatedResourceFiles})
     endif()
 
     # Collect libraries.
@@ -544,7 +511,11 @@ function (pxr_create_test_module MODULE_NAME)
     endif()
 endfunction() # pxr_create_test_module
 
-function(pxr_build_test_shared_lib LIBRARY_NAME)
+# Builds a test-only shared library that does not provide public headers, and
+# therefore symbols must be loaded from the library by a plugin mechanism
+# (e.g. TfType). These plugins can provide a plugInfo.json file to register
+# their contents.
+function(pxr_build_test_plugin LIBRARY_NAME)
     if (NOT PXR_BUILD_TESTS)
         return()
     endif()
@@ -576,35 +547,47 @@ function(pxr_build_test_shared_lib LIBRARY_NAME)
     )
 
     # Find libraries under the install prefix, which has the core USD
-    # libraries.
+    # libraries. Also find test-only libraries under the install prefix.
     _pxr_init_rpath(rpath "tests/lib")
     _pxr_add_rpath(rpath "${CMAKE_INSTALL_PREFIX}/lib")
+    _pxr_add_rpath(rpath "${CMAKE_INSTALL_PREFIX}/tests/lib")
     _pxr_install_rpath(rpath ${LIBRARY_NAME})
 
     if (NOT bt_SOURCE_DIR)
         set(bt_SOURCE_DIR testenv)
     endif()
-    set(testPlugInfoSrcPath ${bt_SOURCE_DIR}/${LIBRARY_NAME}_plugInfo.json)
 
-    if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${testPlugInfoSrcPath}")
-        set(TEST_PLUG_INFO_RESOURCE_PATH "Resources")
-        set(TEST_PLUG_INFO_ROOT "..")
-        set(LIBRARY_FILE "${CMAKE_SHARED_LIBRARY_PREFIX}${LIBRARY_NAME}${CMAKE_SHARED_LIBRARY_SUFFIX}")
+    set(installResourceFiles)
 
-        set(testPlugInfoLibDir "tests/${bt_INSTALL_PREFIX}/lib/${LIBRARY_NAME}")
-        set(testPlugInfoResourceDir "${testPlugInfoLibDir}/${TEST_PLUG_INFO_RESOURCE_PATH}")
-        set(testPlugInfoPath "${PROJECT_BINARY_DIR}/${testPlugInfoResourceDir}/plugInfo.json")
+    # Find an optional plugInfo.json named LIBNAME_plugInfo.json, or
+    # LIBNAME/plugInfo.json in that order.
+    set(testPlugInfoSrcPath1
+        "${CMAKE_CURRENT_SOURCE_DIR}/${bt_SOURCE_DIR}/${LIBRARY_NAME}_plugInfo.json")
+    set(testPlugInfoSrcPath2
+        "${CMAKE_CURRENT_SOURCE_DIR}/${bt_SOURCE_DIR}/${LIBRARY_NAME}/plugInfo.json")
+    if (EXISTS "${testPlugInfoSrcPath1}")
+        list(APPEND installResourceFiles "${testPlugInfoSrcPath1}")
+    elseif (EXISTS "${testPlugInfoSrcPath2}")
+        list(APPEND installResourceFiles "${testPlugInfoSrcPath2}")
+    endif()
 
-        file(RELATIVE_PATH 
-            TEST_PLUG_INFO_LIBRARY_PATH
-            "${CMAKE_INSTALL_PREFIX}/${testPlugInfoLibDir}"
-            "${CMAKE_INSTALL_PREFIX}/tests/lib/${LIBRARY_FILE}")
+    # Find an optional generatedSchema.usda named LIBNAME_generatedSchema.usda,
+    # or LIBNAME/generatedSchema.usda in that order.
+    set(testGeneratedSchemaSrcPath1
+        "${CMAKE_CURRENT_SOURCE_DIR}/${bt_SOURCE_DIR}/${LIBRARY_NAME}_generatedSchema.usda")
+    set(testGeneratedSchemaSrcPath2
+        "${CMAKE_CURRENT_SOURCE_DIR}/${bt_SOURCE_DIR}/${LIBRARY_NAME}/generatedSchema.usda")
+    if (EXISTS "${testGeneratedSchemaSrcPath1}")
+        list(APPEND installResourceFiles "${testGeneratedSchemaSrcPath1}")
+    elseif (EXISTS "${testGeneratedSchemaSrcPath2}")
+        list(APPEND installResourceFiles "${testGeneratedSchemaSrcPath2}")
+    endif()
 
-        configure_file("${testPlugInfoSrcPath}" "${testPlugInfoPath}")
-        # XXX -- We shouldn't have to install to run tests.
-        install(
-            FILES ${testPlugInfoPath}
-            DESTINATION ${testPlugInfoResourceDir})
+    # XXX -- We shouldn't have to install to run tests.
+    if (installResourceFiles)
+        _install_test_resource_files(${LIBRARY_NAME}
+            INSTALL_PREFIX ${bt_INSTALL_PREFIX}
+            FILES ${installResourceFiles})
     endif()
 
     # We always want this test to build after the package it's under, even if
@@ -625,7 +608,7 @@ function(pxr_build_test_shared_lib LIBRARY_NAME)
         ARCHIVE DESTINATION "tests/lib"
         RUNTIME DESTINATION "tests/lib"
     )
-endfunction() # pxr_build_test_shared_lib
+endfunction() # pxr_build_test_plugin
 
 function(pxr_build_test TEST_NAME)
     if (NOT PXR_BUILD_TESTS)
@@ -664,9 +647,10 @@ function(pxr_build_test TEST_NAME)
     )
 
     # Find libraries under the install prefix, which has the core USD
-    # libraries.
+    # libraries. Also find test-only libraries under the install prefix.
     _pxr_init_rpath(rpath "tests")
     _pxr_add_rpath(rpath "${CMAKE_INSTALL_PREFIX}/lib")
+    _pxr_add_rpath(rpath "${CMAKE_INSTALL_PREFIX}/tests/lib")
     _pxr_install_rpath(rpath ${TEST_NAME})
 
     # XXX -- We shouldn't have to install to run tests.
@@ -897,6 +881,11 @@ function(pxr_register_test TEST_NAME)
 
     if (bt_IMAGE_DIFF_COMPARE)
         if (IMAGE_DIFF_TOOL)
+            get_filename_component(IMAGE_DIFF_TOOL_PATH ${IMAGE_DIFF_TOOL} DIRECTORY)
+        elseif(TARGET OpenImageIO::idiff)
+            set(IMAGE_DIFF_TOOL_PATH "$<TARGET_FILE_DIR:OpenImageIO::idiff>")
+        endif()
+        if (IMAGE_DIFF_TOOL_PATH)
             foreach (compareFile ${bt_IMAGE_DIFF_COMPARE})
                 set(testWrapperCmd ${testWrapperCmd} --image-diff-compare=${compareFile})
             endforeach ()
@@ -931,8 +920,9 @@ function(pxr_register_test TEST_NAME)
 
             # Make sure to add the image diff tool to the PATH so
             # it can be easily found within the testWrapper
-            get_filename_component(IMAGE_DIFF_TOOL_PATH ${IMAGE_DIFF_TOOL} DIRECTORY)
             set(testWrapperCmd ${testWrapperCmd} --post-path=${IMAGE_DIFF_TOOL_PATH})
+        else()
+            message(WARN "idiff was not located. Image comparison will be skipped without failure.")
         endif()
     endif()
 
@@ -980,6 +970,19 @@ function(pxr_register_test TEST_NAME)
     # Set this first, so that env vars passed to pxr_register_test can turn off
     # TF_FATAL_VERIFY where desired.
     set(testWrapperCmd ${testWrapperCmd} --env-var=TF_FATAL_VERIFY=1)
+
+    # If building on Windows, the tests need to add directories containing DLLs
+    # to the PATH. This includes directories for core libraries, plugins, and
+    # test-only libraries. On non-Windows platforms, this is handled by the
+    # RPATH embedded in the test executable. Note this is a best-effort to add
+    # the appropriate DLL paths, but the user may still be responsible for
+    # modifying the PATH to find 3rd party DLLs from outside the tree.
+    if (WIN32)
+        set(testWrapperCmd ${testWrapperCmd}
+            "--pre-path=${CMAKE_INSTALL_PREFIX}/lib"
+            "--pre-path=${CMAKE_INSTALL_PREFIX}/plugin/usd"
+            "--pre-path=${CMAKE_INSTALL_PREFIX}/tests/lib")
+    endif()
 
     # Allow env vars to be set via a global variable to make it easier
     # to affect a set of tests (e.g., all tests in a library). Set

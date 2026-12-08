@@ -7,12 +7,10 @@
 #include "hdPrman/meshLightResolvingSceneIndex.h"
 
 #include "hdPrman/debugCodes.h"
+#include "hdPrman/meshLightResolvingSceneIndexPlugin.h"
 #include "hdPrman/tokens.h"
 
-#include "pxr/imaging/hd/version.h"
-
-#include "pxr/imaging/hd/categoriesSchema.h"
-#include "pxr/imaging/hd/containerDataSourceEditor.h"
+#include "pxr/imaging/hd/dataSource.h"
 #include "pxr/imaging/hd/dataSourceLocator.h"
 #include "pxr/imaging/hd/dataSourceMaterialNetworkInterface.h"
 #include "pxr/imaging/hd/dataSourceTypeDefs.h"
@@ -25,14 +23,16 @@
 #else
 #include "pxr/imaging/hd/materialBindingSchema.h"
 #endif
+#include "pxr/imaging/hd/materialNetworkInterface.h"
 #include "pxr/imaging/hd/materialNetworkSchema.h"
 #include "pxr/imaging/hd/materialSchema.h"
 #include "pxr/imaging/hd/meshSchema.h"
 #include "pxr/imaging/hd/overlayContainerDataSource.h"
 #include "pxr/imaging/hd/primvarsSchema.h"
 #include "pxr/imaging/hd/retainedDataSource.h"
-#include "pxr/imaging/hd/schema.h"
+#include "pxr/imaging/hd/sceneIndexObserver.h"
 #include "pxr/imaging/hd/tokens.h"
+#include "pxr/imaging/hd/version.h"
 #include "pxr/imaging/hd/visibilitySchema.h"
 #include "pxr/imaging/hd/volumeFieldBindingSchema.h"
 #include "pxr/imaging/hd/xformSchema.h"
@@ -41,12 +41,23 @@
 #include "pxr/usdImaging/usdImaging/modelSchema.h"
 #endif
 
+#include "pxr/usd/sdf/path.h"
 #include "pxr/usd/usdLux/tokens.h"
 
+#include "pxr/base/gf/vec3f.h"
 #include "pxr/base/tf/debug.h"
+#include "pxr/base/tf/staticData.h"
+#include "pxr/base/tf/token.h"
 #include "pxr/base/trace/trace.h"
+#include "pxr/base/vt/array.h"
+#include "pxr/base/vt/value.h"
 #include "pxr/base/work/loops.h"
+
+#include "pxr/pxr.h"
+
+#include <iterator>
 #include <mutex>
+#include <vector>
 
 PXR_NAMESPACE_OPEN_SCOPE
 
@@ -279,18 +290,18 @@ _GetBoundMaterialPath(
     return SdfPath();
 }
 
-SdfPathVector
+VtArray<SdfPath>
 _GetLightFilterPaths(
     const HdContainerDataSourceHandle &inputContainer)
 {
     if (HdLightSchema lightSchema =
             HdLightSchema::GetFromParent(inputContainer)) {
-        if (auto dataSource = HdTypedSampledDataSource<SdfPathVector>::Cast(
+        if (auto dataSource = HdPathArrayDataSource::Cast(
                 lightSchema.GetContainer()->Get(HdTokens->filters))) {
             return dataSource->GetTypedValue(0.0f);
         }
     }
-    return SdfPathVector();
+    return { };
 }
 
 HdContainerDataSourceHandle
@@ -381,28 +392,54 @@ _BuildLightShaderDataSource(
     const HdDataSourceMaterialNetworkInterface srcMatNI(matPath, matDS,
                                                         originPrim.dataSource);
 #endif
-    // look up the surface/volume terminal connection
-    const auto& terminalConn = srcMatNI.GetTerminalConnection(terminalToken);
-    if (!terminalConn.first) {
-        // no surface/volume terminal connection; return unmodified
-        TF_DEBUG(HDPRMAN_MESHLIGHT).Msg("Could not locate %s terminal "
-            "connection; shader for %s light <%s> will not be modified\n",
-            terminalToken.GetText(), originPrim.primType.GetText(),
-            originPath.GetText());
-        return originalShaderDS;
+
+    // Extract the source material's glow
+    HdDataSourceMaterialNetworkInterface::InputConnectionVector glowIC;
+    VtValue glowIV;
+    // check the callbacks first; callbacks only support connection and will
+    // provide a node and output name (to be connected to textureColor).
+    {
+        const auto result = HdPrman_MeshLightResolvingSceneIndexPlugin
+            ::ExtractMaterialGlowConnection(
+                matPath, matPrim.dataSource, srcMatNI);
+        if (result.first) {
+            glowIC.push_back(result.second);
+        }
     }
+    if (glowIC.empty()) {
+        // look up the surface/volume terminal connection
+        const auto& terminalConn = srcMatNI.GetTerminalConnection(terminalToken);
+        if (!terminalConn.first) {
+            // no surface/volume terminal connection; return unmodified
+            TF_DEBUG(HDPRMAN_MESHLIGHT).Msg("Could not locate %s terminal "
+                "connection; shader for %s light <%s> will not be modified\n",
+                terminalToken.GetText(), originPrim.primType.GetText(),
+                originPath.GetText());
+            return originalShaderDS;
+        }
 
-    // check the terminal's upstream node is of a supported type
-    const TfToken& nodeType = srcMatNI.GetNodeType(
-        terminalConn.second.upstreamNodeName);
+        // check the terminal's upstream node is of a supported type
+        const TfToken& nodeType = srcMatNI.GetNodeType(
+            terminalConn.second.upstreamNodeName);
 
-    if (nodeType != expectedShader) {
-        // unsupported node type; return unmodified
-        TF_DEBUG(HDPRMAN_MESHLIGHT).Msg("%s terminal upstream node is not "
-            "%s; shader for %s light <%s> will not be modified\n",
-            terminalToken.GetText(), expectedShader.GetText(),
-            originPrim.primType.GetText(), originPath.GetText());
-        return originalShaderDS;
+        if (nodeType != expectedShader) {
+            // unsupported node type; return unmodified
+            TF_DEBUG(HDPRMAN_MESHLIGHT).Msg("%s terminal upstream node is not "
+                "%s; shader for %s light <%s> will not be modified\n",
+                terminalToken.GetText(), expectedShader.GetText(),
+                originPrim.primType.GetText(), originPath.GetText());
+            return originalShaderDS;
+        }
+
+        // get the connection
+        glowIC = srcMatNI.GetNodeInputConnection(
+            terminalConn.second.upstreamNodeName, glowParam);
+
+        // if no connection, try for an explicit value
+        if (glowIC.empty()) {
+            glowIV = srcMatNI.GetNodeParameterValue(
+                terminalConn.second.upstreamNodeName, glowParam);
+        }
     }
 
     // interface with the original light shader network
@@ -416,9 +453,7 @@ _BuildLightShaderDataSource(
     const auto lightTC = shaderNI.GetTerminalConnection(
         HdMaterialTerminalTokens->light);
 
-    // try for material's glow input connection
-    const auto glowIC = srcMatNI.GetNodeInputConnection(
-        terminalConn.second.upstreamNodeName, glowParam);
+    // if connection, connect to textureColor
     if (!glowIC.empty()) {
         // glow input connection exists; set as textureColor on
         // light terminal's upstream node
@@ -451,8 +486,6 @@ _BuildLightShaderDataSource(
 #endif
     }
     // No glow input connection; try for param value instead
-    const VtValue glowIV = srcMatNI.GetNodeParameterValue(
-        terminalConn.second.upstreamNodeName, glowParam);
     if (glowIV.IsHolding<GfVec3f>()) {
         // glow param value exists; set as textureColor on
         // light terminal's upstream node
@@ -837,7 +870,7 @@ public:
     }
 
     bool GetContributingSampleTimesForInterval(
-        Time startTime, 
+        Time startTime,
         Time endTime,
         std::vector<Time> * outSampleTimes) override
     {
@@ -957,7 +990,7 @@ class _MotionBlurBlockingPrimDataSource : public HdContainerDataSource
                     // up by our motion blur scene index.
                     HdOverlayContainerDataSource::New(
                         HdRetainedContainerDataSource::New(
-                            HdTokens->velocities, HdBlockDataSource::New(), 
+                            HdTokens->velocities, HdBlockDataSource::New(),
                             HdTokens->accelerations, HdBlockDataSource::New()
                         ),
                         primvars.GetContainer()
@@ -1006,7 +1039,7 @@ _BuildSourceDataSource(
 
     HdContainerDataSourceHandle handles[2] = {
         HdRetainedContainerDataSource::New(names.size(), names.data(), sources.data()),
-        disableDeformationMotionBlur ? 
+        disableDeformationMotionBlur ?
             _MotionBlurBlockingPrimDataSource::New(originDS) :
             originDS
     };
@@ -1319,6 +1352,7 @@ HdPrmanMeshLightResolvingSceneIndex::_PrimsRemoved(
     const HdSceneIndexBase &sender,
     const HdSceneIndexObserver::RemovedPrimEntries &entries)
 {
+    TRACE_FUNCTION();
 
     HdSceneIndexObserver::RemovedPrimEntries removed;
 
@@ -1340,16 +1374,19 @@ HdPrmanMeshLightResolvingSceneIndex::_PrimsDirtied(
     const HdSceneIndexBase &sender,
     const HdSceneIndexObserver::DirtiedPrimEntries &entries)
 {
+    TRACE_FUNCTION();
+
     // Dependency Forwarding Scene Index will take care of most everything, but
     // we do still need to add/remove the stripped-down origin prim when
     // materialSyncMode changes from/to noMaterialResponse.
 
     static const auto& lightLoc = HdLightSchema::GetDefaultLocator();
     static const auto& matLoc   = HdMaterialSchema::GetDefaultLocator();
-    static const HdDataSourceLocatorSet lightAndMatLocs{lightLoc, matLoc};
+    static const HdDataSourceLocatorSet lightAndMatLocs { lightLoc, matLoc };
 
-    HdSceneIndexObserver::AddedPrimEntries added;
     HdSceneIndexObserver::RemovedPrimEntries removed;
+    HdSceneIndexObserver::AddedPrimEntries added;
+    HdSceneIndexObserver::DirtiedPrimEntries dirtied;
 
     for (const auto& entry : entries) {
         const auto& dirtyLocs = entry.dirtyLocators;
@@ -1361,11 +1398,31 @@ HdPrmanMeshLightResolvingSceneIndex::_PrimsDirtied(
             // Check for revocation of mesh-lightiness (no longer a mesh light).
             if ((dirtyLocs.Intersects(lightLoc) && !_IsMeshLight(prim)) ||
                 (dirtyLocs.Intersects(matLoc) && !_HasValidMaterialNetwork(prim))) {
+                // Remove the synthesized child prims
                 _RemoveMeshLight(entry.primPath, &removed);
-                // The original mesh must be re-added because its prim type
-                // will change as a result of this. See GetPrim().
+                // The original mesh must be re-synced because its prim type
+                // will change as a result of this. See GetPrim(). No removed
+                // necessary; re-syncs only require an added notice.
                 added.emplace_back(entry.primPath, prim.primType);
                 continue;
+            }
+
+            // XXX: Quick fix for HYD-3774. If an upstream scene index generates
+            // a UniversalSet dirty notice for the origin prim, we need to
+            // make sure our synthesized prims get cache-busted. Existing caches
+            // are limited to prim-level containers so this is sufficient for
+            // now.
+            if (entry.dirtyLocators == HdDataSourceLocatorSet::UniversalSet()) {
+                dirtied.emplace_back(
+                    entry.primPath.AppendChild(_tokens->meshLightSourceName),
+                    HdDataSourceLocatorSet {
+                        HdDataSourceLocator(
+                            HdDataSourceLocatorSentinelTokens->container) });
+                dirtied.emplace_back(
+                    entry.primPath.AppendChild(_tokens->meshLightLightName),
+                    HdDataSourceLocatorSet {
+                        HdDataSourceLocator(
+                            HdDataSourceLocatorSentinelTokens->container) });
             }
 
             const bool visible = _GetMaterialSyncMode(prim.dataSource)
@@ -1374,23 +1431,27 @@ HdPrmanMeshLightResolvingSceneIndex::_PrimsDirtied(
 #else
                 != UsdLuxTokens->noMaterialResponse;
 #endif
-            bool prev_visible = _meshLights[entry.primPath];
-            if(prev_visible == visible) {
-                continue;
-            }
-            if (visible && (!_meshLights.at(entry.primPath))) {
+            bool previouslyVisible = _meshLights[entry.primPath];
+            if (visible && (!previouslyVisible)) {
                 // materialSyncMode is no longer noMaterialResponse; insert
                 _meshLights[entry.primPath] = visible;
-                _SendPrimsAdded({{
+                added.emplace_back(
                     entry.primPath.AppendChild(_tokens->meshLightMeshName),
-                    prim.primType
-                }});
-            } else if ((!visible) && _meshLights.at(entry.primPath)) {
+                    prim.primType);
+            } else if ((!visible) && previouslyVisible) {
                 // materialSyncMode changed to noMaterialResponse; remove
                 _meshLights[entry.primPath] = visible;
-                _SendPrimsRemoved({{
-                    entry.primPath.AppendChild(_tokens->meshLightMeshName)
-                }});
+                removed.emplace_back(
+                    entry.primPath.AppendChild(_tokens->meshLightMeshName));
+            } else if (visible) {
+                // XXX: Quick fix for HYD-3774; see comment above
+                if (entry.dirtyLocators == HdDataSourceLocatorSet::UniversalSet()) {
+                    dirtied.emplace_back(
+                        entry.primPath.AppendChild(_tokens->meshLightMeshName),
+                        HdDataSourceLocatorSet {
+                            HdDataSourceLocator(
+                                HdDataSourceLocatorSentinelTokens->container) });
+                }
             }
         }
 
@@ -1438,9 +1499,21 @@ HdPrmanMeshLightResolvingSceneIndex::_PrimsDirtied(
     }
 #endif
 
-    _SendPrimsAdded(added);
-    _SendPrimsRemoved(removed);
-    _SendPrimsDirtied(entries);
+    if (!removed.empty()) {
+        _SendPrimsRemoved(removed);
+    }
+    if (!added.empty()) {
+        _SendPrimsAdded(added);
+    }
+    if (!dirtied.empty()) {
+        dirtied.insert(
+            dirtied.begin(),
+            std::make_move_iterator(entries.begin()),
+            std::make_move_iterator(entries.end()));
+        _SendPrimsDirtied(dirtied);
+    } else {
+        _SendPrimsDirtied(entries);
+    }
 }
 
 void

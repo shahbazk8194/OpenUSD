@@ -11,6 +11,7 @@
 
 #include "pxr/pxr.h"
 #include "pxr/usd/sdf/api.h"
+#include "pxr/base/gf/duration.h"
 #include "pxr/base/gf/timeCode.h"
 
 #include <iosfwd>
@@ -33,11 +34,14 @@ PXR_NAMESPACE_OPEN_SCOPE
 /// first multiply B's frame numbers by 2, and then add 24.  The animation from 
 /// B as seen in A will take twice as long and start 24 frames later.
 ///
-/// Offsets are typically used in either sublayers or prim references. For more 
-/// information, see the SetSubLayerOffset() method of the SdfLayer class (the 
-/// subLayerOffsets property in Python), as well as the SetReference() and 
-/// GetReferenceLayerOffset() methods (the latter is the referenceLayerOffset 
-/// property in Python) of the SdfPrimSpec class.
+/// Offsets are typically used in either sublayers, references, or payloads. 
+/// For more information, see the 
+/// \ref SdfLayer::SetSubLayerOffset() "SetSubLayerOffset()" method of the 
+/// SdfLayer class (the subLayerOffsets property in Python), as well as the 
+/// \ref SdfReference::GetLayerOffset() "GetLayerOffset()" and
+/// \ref SdfReference::SetLayerOffset() "SetLayerOffset()" methods of the
+/// SdfReference class, and the same-named methods on SdfPayload (the
+/// layerOffset property in Python for both).
 ///
 class SdfLayerOffset
 {
@@ -149,13 +153,20 @@ public:
     SDF_API
     SdfLayerOffset operator*(const SdfLayerOffset &rhs) const;
 
-    /// Applies the offset to the given value.
+    /// Applies the layer offset to the given value. The double value is scaled
+    /// and offset in the same manner as a GfTimeCode value.
     SDF_API
     double operator*(double rhs) const;
 
-    /// Applies the offset to the given value.
+    /// Applies the layer offset to the given GfTimeCode value. This will
+    /// scale and then offset the value.
     SDF_API
     GfTimeCode operator*(const GfTimeCode &rhs) const;
+
+    /// Applies the layer offset to the given GfDuration value. This will
+    /// scale the value but not apply any offset.
+    SDF_API
+    GfDuration operator*(const GfDuration &rhs) const;
 
     /// @}
 

@@ -33,9 +33,9 @@ Some examples:
 #### On Linux
 
 ```bash
-cmake                                       \
--DTBB_ROOT_DIR=/path/to/tbb                 \
--DOPENSUBDIV_ROOT_DIR=/path/to/opensubdiv   \
+cmake                                                       \
+-DTBB_ROOT_DIR=/path/to/tbb                                 \
+-DOpenSubdiv_DIR=/path/to/opensubdiv/lib/cmake/OpenSubdiv   \
 /path/to/USD/source
 
 cmake --build . --target install -- -j <NUM_CORES>
@@ -46,10 +46,10 @@ cmake --build . --target install -- -j <NUM_CORES>
 The following will generate an Xcode project that can be used to build USD.
 
 ```bash
-cmake                                       \
--G "Xcode"                                  \
--DTBB_ROOT_DIR=/path/to/tbb                 \
--DOPENSUBDIV_ROOT_DIR=/path/to/opensubdiv   \
+cmake                                                       \
+-G "Xcode"                                                  \
+-DTBB_ROOT_DIR=/path/to/tbb                                 \
+-DOpenSubdiv_DIR=/path/to/opensubdiv/lib/cmake/OpenSubdiv   \
 /path/to/USD/source
 
 cmake --build . --target install -- -j <NUM_CORES>
@@ -61,10 +61,10 @@ The following will generate a Visual Studio 2017 solution that can be used to
 build USD.
 
 ```cmd.exe
-"C:\Program Files\CMake\bin\cmake.exe"      ^
--G "Visual Studio 15 2017 Win64"            ^
--DTBB_ROOT_DIR=C:\path\to\tbb               ^
--DOPENSUBDIV_ROOT_DIR=C:\path\to\opensubdiv ^
+"C:\Program Files\CMake\bin\cmake.exe"                      ^
+-G "Visual Studio 15 2017 Win64"                            ^
+-DTBB_ROOT_DIR=C:\path\to\tbb                               ^
+-DOpenSubdiv_DIR=/path/to/opensubdiv/lib/cmake/OpenSubdiv   ^
 \path\to\USD\source
 
 cmake --build . --target install -- /m:%NUMBER_OF_PROCESSORS%
@@ -136,11 +136,10 @@ Support for Python can optionally be disabled by specifying the cmake flag
 
 By default, Python bindings are installed into the standard Python site-packages
 directory under `CMAKE_INSTALL_PREFIX`. This directory varies depending on the
-platform and version of Python used to build USD. Typical locations are:
+platform and version of Python used to build USD:
 
-- Linux/MacOS:
+- Linux / macOS:
   - `<prefix>/lib/pythonX.Y/site-packages`
-  - `<prefix>/lib64/pythonX.Y/site-packages`
 
 - Windows:
   - `<prefix>/Lib/site-packages`
@@ -343,9 +342,9 @@ cmake.
 
 The additional dependencies that must be supplied when invoking cmake are:
 
-| Dependency Name       | Description                                 |
-| --------------        | -----------------------------------         |
-| EMBREE_LOCATION       | The root path to an embree library install. |
+| Dependency Name    | Description                                                 |
+| ------------------ |-----------------------------------------------------------  |
+| Embree_DIR         | Path to the CMake package config of an Embree install.      |
 
 See [3rd Party Library and Application Versions](VERSIONS.md) for version information.
 
@@ -388,11 +387,7 @@ The additional dependencies that must be supplied when invoking cmake are:
 | Dependency Name                   | Description                                       |
 | ----------------------------------|-------------------------------------------------- |
 | ALEMBIC_DIR                       | The location of [Alembic](https://https://github.com/alembic/alembic)   | 
-| OPENEXR_LOCATION                  | The location of [OpenEXR](http://www.openexr.com) |
-| Imath_DIR (If not using OpenEXR)  | Path to the CMake package config of a Imath SDK install. (With OpenEXR 3+, Imath can be used explicitly instead of OpenEXR.)|
-
-Either OpenEXR or Imath is required depending on which library is used by the
-Alembic library specified in ALEMBIC_DIR.
+| Imath_DIR                         | Path to the CMake package config of a Imath SDK install. |
 
 See [3rd Party Library and Application Versions](VERSIONS.md) for version information.
 
@@ -414,6 +409,17 @@ when invoking cmake. This plugin is compatible with Draco 1.3.4. The additional 
 | Dependency Name    | Description                              | Version |
 | ------------------ |----------------------------------------  | ------- |
 | DRACO_ROOT         | The root path to a Draco SDK install.    | 1.3.4   |
+
+##### AOMedia Polygonal Mesh Coding
+
+Enable the [AOMedia](https://aomedia.org/) Polygonal Mesh Coding (PMC) library in the build by specifying the cmake flag `PXR_BUILD_PMC_PLUGIN=TRUE`
+when invoking cmake. This library provides support for compressed mesh data using the AOMedia Polygonal Mesh Coding compression algorithm.
+
+The additional dependencies that must be supplied when invoking cmake are:
+
+| Dependency Name    | Description                              |
+| ------------------ |----------------------------------------  |
+| PMC_ROOT           | The root path to a PMC SDK install.     |
 
 ## Tests
 

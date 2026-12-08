@@ -47,7 +47,6 @@ pxr_library(sdf
         listEditorProxy
         listOp
         mapEditProxy
-        mapEditor
         namespaceEdit
         notice
         opaqueValue
@@ -231,9 +230,10 @@ pxr_test_scripts(
     testenv/testSdfVariants.py
     testenv/testSdfZipFile.py
     testenv/testSdfZipFileLimits.py
+    testenv/testSdfZipFileLimits64.py
 )
 
-pxr_build_test_shared_lib(TestSdfFileFormatCapabilities
+pxr_build_test_plugin(TestSdfFileFormatCapabilities
     INSTALL_PREFIX SdfPlugins
     LIBRARIES
         sdf
@@ -243,7 +243,7 @@ pxr_build_test_shared_lib(TestSdfFileFormatCapabilities
         testenv/TestSdfFileFormatCapabilities.cpp
 )
 
-pxr_build_test_shared_lib(TestSdfLayerExceptionHandling
+pxr_build_test_plugin(TestSdfLayerExceptionHandling
     INSTALL_PREFIX SdfPlugins
     LIBRARIES
         sdf
@@ -253,7 +253,7 @@ pxr_build_test_shared_lib(TestSdfLayerExceptionHandling
         testenv/TestSdfLayerExceptionHandling.cpp
 )
 
-pxr_build_test_shared_lib(TestSdfNoAssetFileFormat
+pxr_build_test_plugin(TestSdfNoAssetFileFormat
     INSTALL_PREFIX SdfPlugins
     LIBRARIES
         sdf
@@ -263,7 +263,7 @@ pxr_build_test_shared_lib(TestSdfNoAssetFileFormat
         testenv/TestSdfNoAssetFileFormat.cpp
 )
 
-pxr_build_test_shared_lib(TestSdfStreamingFileFormat
+pxr_build_test_plugin(TestSdfStreamingFileFormat
     INSTALL_PREFIX SdfPlugins
     LIBRARIES
         sdf
@@ -273,7 +273,7 @@ pxr_build_test_shared_lib(TestSdfStreamingFileFormat
         testenv/TestSdfStreamingFileFormat.cpp
 )
 
-pxr_build_test_shared_lib(TestSdfTargetFileFormat
+pxr_build_test_plugin(TestSdfTargetFileFormat
     INSTALL_PREFIX SdfPlugins
     LIBRARIES
         sdf
@@ -283,7 +283,7 @@ pxr_build_test_shared_lib(TestSdfTargetFileFormat
         testenv/TestSdfTargetFileFormat.cpp
 )
 
-pxr_build_test_shared_lib(TestSdfResolver
+pxr_build_test_plugin(TestSdfResolver
     INSTALL_PREFIX SdfPlugins
     LIBRARIES
         ar
@@ -315,6 +315,15 @@ pxr_build_test(testSdfBooleanExpression
         sdf
     CPPFILES
         testenv/testSdfBooleanExpression.cpp
+)
+
+pxr_build_test(testSdfDictionaryAuthoring
+    LIBRARIES
+        sdf
+        tf
+        vt
+    CPPFILES
+        testenv/testSdfDictionaryAuthoring.cpp
 )
 
 pxr_build_test(testSdfGlobPattern
@@ -551,6 +560,10 @@ pxr_register_test(testSdfDetachedLayerEnvVar2
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testSdfDetachedLayer"
 )
 
+pxr_register_test(testSdfDictionaryAuthoring
+    COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testSdfDictionaryAuthoring"
+)
+
 pxr_register_test(testSdfGlobPattern
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testSdfGlobPattern"
 )
@@ -737,6 +750,15 @@ pxr_register_test(testSdfZipFileLimits
     ENV 
         SDF_MAX_ZIPFILE_SIZE=195
         SDF_MAX_ZIPFILE_ENTRY_SIZE=64
+)
+pxr_register_test(testSdfZipFileLimits64
+    PYTHON
+    COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testSdfZipFileLimits64"
+    EXPECTED_RETURN_CODE 0
+    ENV 
+        SDF_MAX_ZIP32_ENTRY_SIZE=100
+        SDF_MAX_ZIP32_ZIPFILE_SIZE=300
+        SDF_MAX_ZIP32_ENTRY_COUNT=5
 )
 pxr_register_test(testSdfZipFile_CPP
     COMMAND "${CMAKE_INSTALL_PREFIX}/tests/testSdfZipFile_CPP"
